@@ -150,7 +150,7 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `spec-5-13-order-the-admin-timeline-by-sequence-not-the-clock.md`
   summary: `sequence` is insert order, not commit order. Two posted updates hold only `for share` and can commit in either order, so a reader can see N+1 before N exists. A notification cursor moved from the stamp to `sequence` would still need its overlap.
   evidence: Review pass 1, E3/B3. The same holds for `created_at` today; ARCHITECTURE's cursor "reads with an overlap".
-  target: Epic 6, the notification pass's cursor (ARCHITECTURE 5.6). Retargeted 2026-10-18 while writing Epic 4's stories: Epic 4 keeps no cursor, since a public stream starts from the current page and an admin subscription carries signals only (ARCHITECTURE 5.4). Story 6.6 (written 2026-10-21) carries it: its cursor re-reads `NOTIFICATION_CURSOR_OVERLAP_SECONDS` behind itself.
+  target: Epic 6, the notification pass's cursor (ARCHITECTURE 5.6). Retargeted 2026-10-18 while writing Epic 4's stories: Epic 4 keeps no cursor, since a public stream starts from the current page and an admin subscription carries signals only (ARCHITECTURE 5.4). Story 6.6 (written 2026-10-21) carries it: its cursor re-reads `NOTIFICATION_CURSOR_OVERLAP_SECONDS` behind itself. RESOLVED by story 6.6, recorded 2026-12-23: "owes an entry that commits after a later one was read, on the next pass" in `queue-email-notifications.integration.test.ts` holds it.
 - source_spec: `spec-5-13-order-the-admin-timeline-by-sequence-not-the-clock.md`
   summary: The `incident_updates_sequence` backfill and its `setval` run only against an empty table in CI, and no test starts from pre-migration data. They were checked by hand on 119 local rows.
   evidence: Review pass 1, B9/V1. The repo has no pattern for testing a migration against existing rows. Settle it with one if a later migration also backfills.
@@ -343,7 +343,7 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-3-subscribe-to-an-organization-s-status-page.md`
   summary: Confirmation emails have no global or per-organization budget, only the per-IP limit and the per-address throttle (decision D7). Callers spread over many addresses, or an IPv6 range, can make the api mail any number of distinct third-party addresses once each, which can hurt the sender's reputation. In-flight sends are not capped either.
   evidence: Story 6.3 Review Triage Log #7. D7 set the bounds; a budget is a new product rule.
-  target: Epic 6 close-out PR 8, the owner's decision on a confirmation budget (formerly: Epic 6 retrospective).
+  target: Epic 6 close-out PR 8, the owner's decision on a confirmation budget (formerly: Epic 6 retrospective). RESOLVED by close-out PR 8 (2026-12-23, owner): each organization takes at most `SUBSCRIBE_MAX_PER_ORG_PER_HOUR` (default 200) subscribe requests an hour in each api process, then answers 429 until the hour ends. That also bounds each organization's sends in flight. Still open, and accepted (owner, 2026-12-23): callers on about 40 IPs can use up one page's hour, and its form then answers 429 until the hour ends; and sign-up is open, so someone who creates many organizations gets a cap for each.
 
 ## From Story 6.4 (2026-10-22)
 

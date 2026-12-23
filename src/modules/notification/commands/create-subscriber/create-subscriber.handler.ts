@@ -10,9 +10,13 @@ import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import { PUBLIC_PAGE_NOT_FOUND } from '@/shared/domain/public-page-miss';
 import { isSlug } from '@/shared/domain/slug';
 import { subscriberCreatedEvent } from '@/shared/events/subscriber.events';
-import { NotFoundException } from '@/shared/exceptions';
+import {
+  NotFoundException,
+  TooManyRequestsException,
+} from '@/shared/exceptions';
 import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
 import { createSubscriberRequestDtoSchema } from './create-subscriber.schema';
+import { createSubscribeAdmission } from './subscribe-admission';
 
 export type CreateSubscriberCommandResult = Promise<void>;
 
@@ -35,6 +39,12 @@ export default function makeCreateSubscriber({
   eventBus,
   logger,
 }: Dependencies) {
+  const admission = createSubscribeAdmission({
+    maxPerHour: env.subscribe.maxPerOrgPerHour,
+    // Monotonic, so a wall clock that steps cannot move an hour's end.
+    now: () => performance.now(),
+  });
+
   return {
     async handler({
       payload,
@@ -51,6 +61,18 @@ export default function makeCreateSubscriber({
       if (!isSlug(orgSlug)) throw new NotFoundException(PUBLIC_PAGE_NOT_FOUND);
       const org = await organizationBySlugRepository.findBySlug(orgSlug);
       if (!org) throw new NotFoundException(PUBLIC_PAGE_NOT_FOUND);
+
+      // Before anything about the address is read, so a refusal says nothing
+      // about it. Every request that gets here counts, emailed or not.
+      const place = admission.take(org.id);
+      if (place !== 'admitted') {
+        if (place === 'first-refusal') {
+          logger.warn({ orgId: org.id }, 'subscribe cap reached');
+        }
+        throw new TooManyRequestsException(
+          'Too many subscribe requests, try again later',
+        );
+      }
 
       const { token, hash } = generateConfirmationToken();
       const result = await withTenantTransaction(org.id, (tx) =>

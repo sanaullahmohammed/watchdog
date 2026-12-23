@@ -619,4 +619,194 @@ describe('Story 6.3: subscribe to an organization s status page', () => {
     assert.equal(rows[0].confirmation_token_hash, sha256('retry'));
     assert.equal(rows[0].expires, true);
   });
+
+  describe('the hourly cap per organization', () => {
+    const CAP = 2;
+    const REFUSED = 'Too many subscribe requests, try again later';
+
+    /** An app of its own, so its own count, at the lowered cap. */
+    const capped = async () => {
+      const lines = captureLogs();
+      const original = env.subscribe.maxPerOrgPerHour;
+      env.subscribe.maxPerOrgPerHour = CAP;
+      try {
+        const target = await buildApp({
+          logger: { level: 'info', stream: lines.stream },
+        });
+        await target.ready();
+        return { target, lines };
+      } finally {
+        env.subscribe.maxPerOrgPerHour = original;
+      }
+    };
+
+    const post = (target: FastifyInstance, email: string, slug = tag) =>
+      subscribe(email, slug, {}, target);
+
+    /** Uses every place with new addresses. */
+    const fill = async (target: FastifyInstance, slug = tag) => {
+      for (let taken = 0; taken < CAP; taken += 1) {
+        const result = await post(target, uniqueRecipient('fill'), slug);
+        assert.equal(result.statusCode, 202, result.body);
+      }
+    };
+
+    /** What `target` sent to `email`, once its sends have settled. */
+    const sentBy = async (target: FastifyInstance, email: string) => {
+      await target.diContainer.cradle.confirmationSendsService.drain();
+      return mailTo(email);
+    };
+
+    const withoutCorrelationId = (body: string) => {
+      const { correlationId, ...rest } = JSON.parse(body);
+      assert.ok(correlationId);
+      return rest;
+    };
+
+    it('refuses a new address at the cap, with no row, email or event, and warns once', async () => {
+      const { target, lines } = await capped();
+      try {
+        await fill(target);
+        const email = uniqueRecipient('over');
+        const { result, captured } = await capturing(
+          target,
+          subscriberCreatedEvent.type,
+          () => post(target, email),
+        );
+
+        assert.equal(result.statusCode, 429, result.body);
+        assert.equal(JSON.parse(result.body).message, REFUSED);
+        assert.equal(result.headers['access-control-allow-origin'], '*');
+        assert.equal(
+          result.headers['access-control-expose-headers'],
+          'ETag, Retry-After',
+        );
+        assert.equal(await rowFor(email), undefined);
+        assert.equal((await sentBy(target, email)).length, 0);
+        assert.equal(captured.length, 0);
+
+        for (let again = 0; again < 3; again += 1) {
+          assert.equal((await post(target, email)).statusCode, 429);
+        }
+        const warned = lines
+          .entries()
+          .filter((entry) => entry.level === 40 && entry.orgId === orgId);
+        assert.equal(warned.length, 1);
+        assert.equal(warned[0].msg, 'subscribe cap reached');
+        // The domain of every address this suite sends.
+        assert.ok(!lines.lines.some((line) => line.includes('@watchdog.test')));
+      } finally {
+        await target.close();
+      }
+    });
+
+    it('admits exactly the cap from requests sent at the same moment', async () => {
+      const { target, lines } = await capped();
+      try {
+        const results = await Promise.all(
+          Array.from({ length: CAP + 3 }, () =>
+            post(target, uniqueRecipient('at-once')),
+          ),
+        );
+
+        const statuses = results.map((result) => result.statusCode).sort();
+        assert.deepEqual(statuses, [202, 202, 429, 429, 429]);
+        const warned = lines
+          .entries()
+          .filter((entry) => entry.level === 40 && entry.orgId === orgId);
+        assert.equal(warned.length, 1);
+        await target.diContainer.cradle.confirmationSendsService.drain();
+      } finally {
+        await target.close();
+      }
+    });
+
+    it('counts a confirmed address that gets no email, then answers every address alike', async () => {
+      const confirmed = uniqueRecipient('cap-confirmed');
+      const throttled = uniqueRecipient('cap-throttled');
+      await seed(confirmed, 'confirmed', 3_600, sha256(confirmed));
+      await seed(throttled, 'pending', 1, sha256(throttled));
+      const { target } = await capped();
+      try {
+        const first = await post(target, uniqueRecipient('cap-first'));
+        assert.equal(first.statusCode, 202, first.body);
+        const last = await post(target, confirmed);
+        assert.equal(last.statusCode, 202, last.body);
+        assert.deepEqual(JSON.parse(last.body), ACCEPTED);
+        assert.equal((await sentBy(target, confirmed)).length, 0);
+
+        const unknown = await post(target, uniqueRecipient('cap-unknown'));
+        assert.equal(unknown.statusCode, 429, unknown.body);
+        for (const email of [confirmed, throttled]) {
+          const known = await post(target, email);
+          assert.equal(known.statusCode, 429, known.body);
+          assert.deepEqual(
+            withoutCorrelationId(known.body),
+            withoutCorrelationId(unknown.body),
+          );
+        }
+      } finally {
+        await target.close();
+      }
+    });
+
+    it('keeps a count for each organization', async () => {
+      const { target } = await capped();
+      try {
+        await fill(target);
+        assert.equal(
+          (await post(target, uniqueRecipient('full'))).statusCode,
+          429,
+        );
+        await fill(target, otherTag);
+      } finally {
+        await target.close();
+      }
+    });
+
+    it('counts neither a bad address nor an unknown slug, before or at the cap', async () => {
+      const { target } = await capped();
+      const misses = async () => {
+        assert.equal((await post(target, 'not-an-address')).statusCode, 400);
+        const unknown = await post(
+          target,
+          uniqueRecipient('nowhere'),
+          `${tag}-nowhere`,
+        );
+        assert.equal(unknown.statusCode, 404, unknown.body);
+      };
+      try {
+        for (let sent = 0; sent <= CAP; sent += 1) await misses();
+        await fill(target);
+        await misses();
+      } finally {
+        await target.close();
+      }
+    });
+
+    it('admits again an hour after the first counted request', async (t) => {
+      const { target } = await capped();
+      try {
+        await fill(target);
+        assert.equal(
+          (await post(target, uniqueRecipient('early'))).statusCode,
+          429,
+        );
+        const real = performance.now.bind(performance);
+        const clock = t.mock.method(
+          performance,
+          'now',
+          () => real() + 3_600_000,
+        );
+        try {
+          const later = await post(target, uniqueRecipient('later'));
+          assert.equal(later.statusCode, 202, later.body);
+        } finally {
+          clock.mock.restore();
+        }
+      } finally {
+        await target.close();
+      }
+    });
+  });
 });

@@ -188,12 +188,13 @@ describe('story 6.2: PUBLIC_BASE_URL', () => {
 });
 
 describe('story 6.3: the subscribe settings', () => {
-  it('defaults to 5 per hour, a 24 hour token and a 10 minute resend window', () => {
+  it('defaults to 5 per hour, 200 per organization, a 24 hour token and a 10 minute resend window', () => {
     const value = Value.Default(schema, {
       NOTIFICATION_LINK_SECRET: SECRET,
     }) as Record<string, number>;
     assert.equal(value.SUBSCRIBE_RATE_LIMIT_MAX, 5);
     assert.equal(value.SUBSCRIBE_RATE_LIMIT_WINDOW_MS, 3_600_000);
+    assert.equal(value.SUBSCRIBE_MAX_PER_ORG_PER_HOUR, 200);
     assert.equal(value.SUBSCRIBER_CONFIRMATION_TTL_HOURS, 24);
     assert.equal(value.SUBSCRIBER_CONFIRMATION_RESEND_SECONDS, 600);
     assert.equal(Value.Check(schema, value), true);
@@ -206,6 +207,8 @@ describe('story 6.3: the subscribe settings', () => {
     for (const [name, bad] of [
       ['SUBSCRIBE_RATE_LIMIT_MAX', 0],
       ['SUBSCRIBE_RATE_LIMIT_WINDOW_MS', 999],
+      ['SUBSCRIBE_MAX_PER_ORG_PER_HOUR', 0],
+      ['SUBSCRIBE_MAX_PER_ORG_PER_HOUR', -1],
       ['SUBSCRIBER_CONFIRMATION_TTL_HOURS', 0],
       ['SUBSCRIBER_CONFIRMATION_RESEND_SECONDS', -1],
     ] as const) {
@@ -227,6 +230,7 @@ describe('story 6.3: the subscribe settings', () => {
     for (const [name, bad] of [
       ['SUBSCRIBE_RATE_LIMIT_MAX', 1.5],
       ['SUBSCRIBE_RATE_LIMIT_WINDOW_MS', 1000.5],
+      ['SUBSCRIBE_MAX_PER_ORG_PER_HOUR', 1.5],
       ['SUBSCRIBER_CONFIRMATION_TTL_HOURS', 1.5],
       ['SUBSCRIBER_CONFIRMATION_TTL_HOURS', 8761],
       ['SUBSCRIBER_CONFIRMATION_RESEND_SECONDS', 0.5],
