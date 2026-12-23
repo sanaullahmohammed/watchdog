@@ -537,7 +537,7 @@ describe('Story 5.9: checks run on the worker loop', () => {
   describe('Story 6.7: shutdown and the dispatch budget in a spawned worker', () => {
     it(
       'stops claiming on SIGTERM and waits for the send in flight to be recorded',
-      { timeout: 90_000 },
+      { timeout: 120_000 },
       async () => {
         const org = await newOrg();
         await withTenantTransaction(
@@ -570,10 +570,13 @@ describe('Story 5.9: checks run on the worker loop', () => {
             SMTP_HOST: '127.0.0.1',
             SMTP_PORT: String(stub.port),
           });
+          // Long enough for the second pass, 30 s after the first: a clock that
+          // steps back between a pass's queueing and its claim leaves that pass
+          // with nothing due.
           await waitFor(
             'the stub to receive DATA',
             () => (stub.commands.includes('DATA') ? true : null),
-            30_000,
+            60_000,
           );
           worker.child.kill('SIGTERM');
 
