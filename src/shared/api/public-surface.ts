@@ -25,3 +25,22 @@ export function publicHeaders(res: {
   res.header('access-control-expose-headers', 'ETag, Retry-After');
   res.header('cross-origin-resource-policy', 'cross-origin');
 }
+
+/**
+ * Whether `If-None-Match` names the current representation (RFC 9110 13.1.2):
+ * `*`, or a comma-separated list compared weakly, so a tag a compressing proxy
+ * marked `W/` still matches. Splitting on commas is safe only because `etag` is
+ * one of ours: quoted base64url, never weak, never holding a comma. Another tag
+ * that holds a comma is cut into pieces, and no piece of a well-formed one can
+ * equal ours, which includes both quotes.
+ */
+export function matchesETag(
+  ifNoneMatch: string | undefined,
+  etag: string,
+): boolean {
+  if (ifNoneMatch === undefined) return false;
+  if (ifNoneMatch.trim() === '*') return true;
+  return ifNoneMatch
+    .split(',')
+    .some((tag) => tag.trim().replace(/^W\//, '') === etag);
+}

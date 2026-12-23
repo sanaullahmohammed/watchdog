@@ -4,7 +4,7 @@ import { env } from '@/config';
 import { publicPageETag } from '@/modules/status-page/dtos/public-status-page.etag';
 import { toPublicStatusPage } from '@/modules/status-page/dtos/public-status-page.present';
 import { publicStatusPageResponseDtoSchema } from '@/modules/status-page/dtos/public-status-page.response.dto';
-import { publicHeaders } from '@/shared/api/public-surface';
+import { matchesETag, publicHeaders } from '@/shared/api/public-surface';
 import { PUBLIC_PAGE_NOT_FOUND } from '@/shared/domain/public-page-miss';
 import { NotFoundException } from '@/shared/exceptions';
 import {
@@ -91,7 +91,7 @@ export default async function getPublicStatusPage(
 
       // A poller that already has this state gets told so, and pays for no
       // body. The tag ignores `generatedAt`, which changes every time.
-      if (req.headers['if-none-match'] === etag) {
+      if (matchesETag(req.headers['if-none-match'], etag)) {
         return res.code(304).send(null);
       }
 

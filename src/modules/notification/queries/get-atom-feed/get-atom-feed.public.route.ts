@@ -4,7 +4,7 @@ import {
   atomFeedETag,
   toAtomFeed,
 } from '@/modules/notification/dtos/atom-feed';
-import { publicHeaders } from '@/shared/api/public-surface';
+import { matchesETag, publicHeaders } from '@/shared/api/public-surface';
 import {
   type GetAtomFeedQueryResult,
   getAtomFeedQuery,
@@ -61,7 +61,7 @@ export default async function getAtomFeed(fastify: FastifyRouteInstance) {
       );
       res.header('etag', etag);
 
-      if (req.headers['if-none-match'] === etag) {
+      if (matchesETag(req.headers['if-none-match'], etag)) {
         return res.code(304).send(null);
       }
       return res
