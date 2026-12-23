@@ -51,6 +51,14 @@ context: []
 
 > A query is limited in size too (decided 2026-12-23, owner): at most 1,000 tokens, words and punctuation alike, and at most 300 selected fields, counting a fragment and its fields each time it is used. A query for the public page may select at most 60, since the whole page is 45. Past any of these, it answers 400. Without the first, one anonymous 559 KB query repeating a single field kept the process busy for 27 seconds, and deep nesting overflowed the parser. Without the second, 3 KB of nested fragments would take about 16 hours to validate, or ask for 930 million dates from a page of five services. Full introspection, the largest query the schema needs, is 184 tokens and 240 fields; the whole public page is 72 and 45. A long list belongs in variables, which are not counted. A query sent as JSON, which mercurius would accept as a parsed document, is refused, because it never passes the parser. The WebSocket (section 5.5) takes only a `subscribe`, which mercurius parses without these limits, so there one message holds at most 16 KB, and a larger one closes the socket.
 
+**Approved wording (owner, 2026-12-23)** for ARCHITECTURE 5.5, where "Three bounds keep an admitted socket in check" becomes "Four bounds", as the first of the four:
+
+> One message holds at most 16 KB. A larger one closes the socket with 1009 (section 5.4.1).
+
+**Approved wording (owner, 2026-12-23)** for AGENTS.md, in the pitfall about the clock that steps back, for the email tests fixed in #164:
+
+> For the same reason, a row stamped `now()` can be "not due yet" in the next transaction. A test that queues an email and then sends it moves its due time back by a minute first.
+
 ## I/O & Edge-Case Matrix
 
 Each row is a `POST /graphql` unless it says otherwise.
@@ -235,7 +243,7 @@ Third review, the same three layers on the whole diff (2026-12-23). No row went 
 | 34 | blind | A fragment that uses itself is told "at most 300 fields" | low | The approved matrix says so, and the count is endless. A caller meets it only by writing such a fragment | reject |
 | 35 | blind | The message does not say that an inline fragment counts too | low | Approved wording. No client has a reason to wrap single fields | reject |
 | 36 | blind | The socket's log line names no request | low | True: it could not be traced to a caller | patch |
-| 37 | blind | ARCHITECTURE 5.5 still lists three bounds on a socket | low | True. 5.4.1 has the fourth. The wording of `docs/genesis` is the owner's | ask |
+| 37 | blind | ARCHITECTURE 5.5 still lists three bounds on a socket | low | True. 5.4.1 has the fourth. The wording of `docs/genesis` is the owner's | asked, and approved |
 | 38 | blind | The 5.4.1 bullet holds too much, and AGENTS.md still says "the same four bounds" | low | The owner chose the place and the words. The four are what any new public route inherits, and a query's size is GraphQL's alone | reject |
 | 39 | blind | No test shows that a refused `GET` or `HEAD` uses up the limit | false | carried from #5 | reject |
 | 40 | blind | The raw socket helper could misread the close code | false | Those sockets never initialise, so the server's first frame is its close frame. Nothing can come before it | reject |

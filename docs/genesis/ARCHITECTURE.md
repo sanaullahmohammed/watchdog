@@ -486,7 +486,8 @@ The upgrade is refused with 403 unless its `Origin` is `BETTER_AUTH_URL` or a tr
 
 The upgrade is `GET /graphql`, so one without a valid session counts against section 5.4.1's anonymous limit, as every `/graphql` transport does. It is still answered 101 and `connection_ack`. The refusal comes at `subscribe`: `UNAUTHENTICATED`, then close 4401. The same applies to a member whose role is off the ladder, which is refused and not rationed.
 
-Three bounds keep an admitted socket in check (story 4.7):
+Four bounds keep an admitted socket in check (story 4.7):
+- One message holds at most 16 KB. A larger one closes the socket with 1009 (section 5.4.1).
 - A socket with no accepted subscription within 10 s of its upgrade is closed with 4408.
 - One socket holds at most 10 live subscriptions. Beyond that a subscribe is refused with `TOO_MANY_SUBSCRIPTIONS`, and the socket stays open.
 - Queries and mutations sent over the WebSocket are refused, so HTTP `/graphql` stays their only transport.
