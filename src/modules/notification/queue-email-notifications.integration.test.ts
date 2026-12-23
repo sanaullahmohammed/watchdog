@@ -41,7 +41,10 @@ import { runNotificationPass } from '@/worker';
  * - removing `for share`: "a pass waits for an unsubscribe in flight";
  * - removing the dismissal clause: "never owes a draft-era entry or a
  *   dismissal";
- * - copying `publishable` into a module: `public-rule-copies.spec.ts`.
+ * - copying `publishable` into a module: `public-rule-copies.spec.ts`;
+ * - a delivery due later than it is queued: "owes each confirmed subscriber a
+ *   posted update, and announces each row by ids". The send suite cannot see
+ *   it, because it makes every row due earlier.
  */
 
 const HOUR = 60 * 60 * 1000;
@@ -87,6 +90,7 @@ type Delivery = {
   status: string;
   attempts: number;
   next_attempt_at: Date | null;
+  created_at: Date;
   sent_at: Date | null;
   last_error: string | null;
 };
@@ -96,7 +100,7 @@ const deliveries = (orgId: string) =>
     orgId,
     ({ sql: tx }) => tx<Delivery[]>`
       select id, subscriber_id, source_type, source_id, status, attempts,
-             next_attempt_at, sent_at, last_error
+             next_attempt_at, created_at, sent_at, last_error
       from notification_deliveries
       order by source_type, source_id, subscriber_id
     `,
@@ -262,7 +266,9 @@ describe('Story 6.6: work out who is owed each public change', () => {
     for (const row of rows) {
       assert.equal(row.status, 'pending');
       assert.equal(row.attempts, 0);
-      assert.ok(row.next_attempt_at instanceof Date);
+      // Due from the moment it is queued. Both come from one transaction, so
+      // a clock that steps back cannot part them.
+      assert.deepEqual(row.next_attempt_at, row.created_at);
       assert.equal(row.sent_at, null);
       assert.equal(row.last_error, null);
     }
@@ -662,6 +668,14 @@ describe('Story 6.6: work out who is owed each public change', () => {
 
       // The missing window reads as naming no service, so it is queued.
       assert.equal((await deliveries(org.orgId)).length, 1);
+      // Due a minute ago, so a clock that steps back cannot hide it.
+      await withTenantTransaction(
+        org.orgId,
+        ({ sql: tx }) => tx`
+          update notification_deliveries
+          set next_attempt_at = now() - interval '1 minute'
+        `,
+      );
       assert.deepEqual(
         await app.commandBus.execute(
           sendQueuedEmailCommand({ orgId: org.orgId }),

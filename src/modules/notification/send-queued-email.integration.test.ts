@@ -40,7 +40,9 @@ import { runNotificationPass } from '@/worker';
  * Each test has an organization of its own and runs the pass, or the
  * per-organization commands, scoped to it. Delivery is proved against Mailpit
  * with a unique recipient; failures replace `send` on the resolved sender
- * singleton. `next_attempt_at` is moved back with SQL rather than waited for.
+ * singleton. `next_attempt_at` is moved back with SQL rather than waited for,
+ * by a minute or more, so a clock that steps back cannot undo it (AGENTS.md,
+ * Docker Desktop on WSL2). `queueDueEarlier` does it to every row queued here.
  *
  * Sabotage this suite must catch (spec 6.7, AC 5), each by the test that
  * fails under it:
@@ -57,7 +59,9 @@ import { runNotificationPass } from '@/worker';
  * - `record`'s `coalesce` on `last_error` made a plain assignment: "keeps the
  *   earlier failure's last_error when a later claim sends";
  * - `abandon`'s `coalesce` made a plain `'EUNRECORDED'`: "keeps a recorded
- *   last_error when it abandons at claim".
+ *   last_error when it abandons at claim";
+ * - a claim that comes later than a row is due: "claims a row that is only
+ *   seconds overdue".
  *
  * And from Epic 6 close-out PR 7, on the second public check at claim:
  * - removing it: "drops a delivery about a window or incident edited to name
@@ -158,7 +162,7 @@ const makeDue = (orgId: string) =>
     orgId,
     ({ sql: tx }) => tx`
       update notification_deliveries
-      set next_attempt_at = now() - interval '1 second'
+      set next_attempt_at = now() - interval '1 minute'
       where status = 'pending'
     `,
   );
@@ -170,6 +174,26 @@ const setDelivery = (orgId: string, set: 'attempts' | 'due', value: number) =>
       : tx`update notification_deliveries set next_attempt_at = now() + make_interval(secs => ${value})`,
   );
 
+/**
+ * Makes every delivery due a minute before it is queued, by a command or by a
+ * pass. As the table has it, one is due from the moment it is queued, and a
+ * claim that follows a step back of the clock finds it not due yet.
+ * `queue-email-notifications.integration.test.ts` pins that moment.
+ */
+function queueDueEarlier() {
+  const repository = app.diContainer.resolve('deliveryRepository');
+  const { insertPending } = repository;
+  repository.insertPending = async (tx, sources, subscriberIds) => {
+    const queued = await insertPending(tx, sources, subscriberIds);
+    await tx.sql`
+      update notification_deliveries
+      set next_attempt_at = now() - interval '1 minute'
+      where id = any(${queued.map((row) => row.id)}::uuid[])
+    `;
+    return queued;
+  };
+}
+
 /** One owed delivery (a scheduled window) for a fresh subscriber. */
 async function oneOwed() {
   const org = await newOrg();
@@ -179,6 +203,7 @@ async function oneOwed() {
   await queue(org.orgId);
   const [row] = await deliveries(org.orgId);
   assert.ok(row, 'a delivery was queued');
+  assert.ok(row.wait < -50, 'due a minute earlier (`queueDueEarlier`)');
   return { org, address, subscriberId, windowId, deliveryId: row.id };
 }
 
@@ -196,6 +221,7 @@ describe('story 6.7: send owed emails, with retries', () => {
     app = await buildApp();
     await app.ready();
     realSend = sender().send;
+    queueDueEarlier();
   });
 
   afterEach(() => {
@@ -793,6 +819,15 @@ describe('story 6.7: send owed emails, with retries', () => {
     assert.equal((await messagesTo(address)).length, 0);
   });
 
+  it('claims a row that is only seconds overdue', async () => {
+    // Every other row here is a minute overdue, which would hide a late claim.
+    // A step back of the clock is shorter than three seconds.
+    const { org } = await oneOwed();
+    stubSend(async () => ({ outcome: 'accepted' }));
+    await setDelivery(org.orgId, 'due', -3);
+    assert.deepEqual(await send(org.orgId), { outcome: 'sent' });
+  });
+
   it('holds no lock across the send, and has leased the row before it', async () => {
     const { org, deliveryId } = await oneOwed();
     let seen: { attempts: number; wait: number } | undefined;
@@ -861,7 +896,7 @@ describe('story 6.7: send owed emails, with retries', () => {
       'sent:1',
     ]);
     for (const row of rows.filter((r) => r.status === 'pending')) {
-      assert.ok(row.wait <= 2, 'still due, not leased');
+      assert.ok(row.wait < -50, 'due as it was queued, not leased');
     }
   });
 
@@ -988,7 +1023,7 @@ describe('story 6.7: send owed emails, with retries', () => {
       'sent:1',
     ]);
     const waiting = rows.find((r) => r.status === 'pending');
-    assert.ok(waiting && waiting.wait <= 2, 'still due, not leased');
+    assert.ok(waiting && waiting.wait < -50, 'due as queued, not leased');
   });
 
   it('still sends the other organization when one organization send throws', async () => {
@@ -1062,12 +1097,13 @@ describe('story 6.7: send owed emails, with retries', () => {
     stubSend(async () => {
       calls += 1;
       if (calls === 1) {
-        // The first send outlives its lease and another claim retries it.
+        // The first send outlives its lease and another claim retries it. It
+        // is due before the other row, so that claim takes this one.
         await withTenantTransaction(
           org.orgId,
           ({ sql: tx }) => tx`
             update notification_deliveries
-            set next_attempt_at = now() - interval '1 second'
+            set next_attempt_at = now() - interval '2 minutes'
             where attempts > 0
           `,
         );
