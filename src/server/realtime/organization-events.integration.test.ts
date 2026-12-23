@@ -813,6 +813,137 @@ describe('Subscription.organizationEvents (story 4.7)', () => {
     }
   });
 
+  /** A `subscribe` message of exactly this many bytes, padded by a comment. */
+  const sized = (bytes: number) => {
+    const message = (padding: number) =>
+      JSON.stringify({
+        id: 'sized',
+        type: 'subscribe',
+        payload: { query: `${SUBSCRIPTION} #${'x'.repeat(padding)}` },
+      });
+    return message(bytes - Buffer.byteLength(message(0)));
+  };
+
+  /**
+   * An upgraded socket written to by hand, which can send what a `WebSocket`
+   * will not. `closed` gives the code of the server's close frame.
+   */
+  async function rawSocket() {
+    const raw = await rawUpgrade(baseUrl, {
+      cookie: operator.cookie,
+      origin: TEST_ORIGIN,
+    });
+    const { socket } = raw;
+    assert.ok(socket);
+    const chunks: Buffer[] = [];
+    socket.on('data', (chunk: Buffer) => chunks.push(chunk));
+    socket.on('error', () => {});
+    const closed = new Promise<number>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error('the socket was not closed'));
+      }, 5_000);
+      socket.once('close', () => {
+        clearTimeout(timer);
+        const frame = Buffer.concat(chunks);
+        const at = frame.indexOf(0x88);
+        resolve(at === -1 ? 0 : frame.readUInt16BE(at + 2));
+      });
+    });
+    socket.once('end', () => socket.end());
+    /** One frame. The mask is four zero bytes, which changes nothing. */
+    const send = (firstByte: number, payload: string) => {
+      const header = Buffer.alloc(8);
+      header[0] = firstByte;
+      header[1] = 0xfe;
+      header.writeUInt16BE(Buffer.byteLength(payload), 2);
+      socket.write(Buffer.concat([header, Buffer.from(payload)]));
+    };
+    return { send, closed };
+  }
+
+  /** What was logged since `from` about a socket, or at `error`. */
+  const socketLines = (from: number) =>
+    logged()
+      .slice(from)
+      .filter(
+        (entry) =>
+          Number(entry.level) >= 50 ||
+          String(entry.msg).startsWith('WebSocket closed'),
+      );
+
+  const assertUnreadable = (from: number, code: string) => {
+    const lines = socketLines(from);
+    assert.equal(lines.length, 1, JSON.stringify(lines));
+    assert.equal(lines[0].level, 30);
+    assert.equal(lines[0].code, code);
+    assert.equal(
+      lines[0].msg,
+      'WebSocket closed on a message it could not read',
+    );
+    assert.equal(lines[0].err, undefined);
+    assert.equal(lines[0].stack, undefined);
+    const upgrade = logged()
+      .slice(from)
+      .find(
+        (entry) =>
+          entry.msg === 'incoming request' && entry.reqId === lines[0].reqId,
+      );
+    assert.ok(upgrade, 'the line carries the id of its upgrade request');
+  };
+
+  it('answers a subscribe of exactly 16,384 bytes', async () => {
+    const hub = countAdminSubscriptions();
+    const client = await open({ cookie: operator.cookie });
+    try {
+      const message = sized(16_384);
+      assert.equal(Buffer.byteLength(message), 16_384);
+      client.send(JSON.parse(message));
+      await eventually(() => hub.live === 1, 'the subscription joins the hub');
+      await settle(operator.orgId);
+      const event = await awaitEventFor(client, 'sized');
+      assert.equal(event.aggregateType, SENTINEL_AGGREGATE_TYPE);
+    } finally {
+      hub.restore();
+      await client.close();
+    }
+  });
+
+  it('closes a socket with 1009 on a message of 16,385 bytes, and logs one info line', async () => {
+    const from = logLines.length;
+    const client = await open({ cookie: operator.cookie });
+    try {
+      client.send(JSON.parse(sized(16_385)));
+      const closed = await client.waitClosed();
+      assert.equal(closed.code, 1009, JSON.stringify(closed));
+      await eventually(() => socketLines(from).length > 0, 'it is logged');
+      assertUnreadable(from, 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('counts both frames of a message sent in two', async () => {
+    const from = logLines.length;
+    const socket = await rawSocket();
+    // Text with more to come, then the last part. Neither is over alone.
+    socket.send(0x01, 'x'.repeat(10_000));
+    socket.send(0x80, 'x'.repeat(10_000));
+    assert.equal(await socket.closed, 1009);
+    await eventually(() => socketLines(from).length > 0, 'it is logged');
+    assertUnreadable(from, 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH');
+  });
+
+  it('closes a socket on a frame that is not WebSocket, and logs one info line', async () => {
+    const from = logLines.length;
+    const socket = await rawSocket();
+    // A final frame with an opcode that does not exist.
+    socket.send(0x83, 'x'.repeat(200));
+    assert.equal(await socket.closed, 1002);
+    await eventually(() => socketLines(from).length > 0, 'it is logged');
+    assertUnreadable(from, 'WS_ERR_INVALID_OPCODE');
+  });
+
   // Last: it closes the suite's app.
   it('closes every socket on app.close(), even one that never answers', async () => {
     const { client, id } = await liveSubscription(

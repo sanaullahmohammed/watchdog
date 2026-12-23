@@ -28,7 +28,7 @@ import {
  * autoload evaluates at boot.
  */
 
-const PUBLIC_PAGE = 'publicStatusPage';
+export const PUBLIC_PAGE = 'publicStatusPage';
 
 // Counts saturate here, where a double stops being exact.
 const MAX = Number.MAX_SAFE_INTEGER;

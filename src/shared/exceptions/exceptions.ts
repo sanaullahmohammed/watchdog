@@ -5,6 +5,7 @@ enum ExceptionError {
   UNAUTHORIZED = 'Unauthorized',
   CONFLICT = 'Conflict',
   NOT_FOUND = 'Not Found',
+  METHOD_NOT_ALLOWED = 'Method Not Allowed',
   TOO_MANY_REQUESTS = 'Too Many Requests',
   INTERNAL_SERVER_ERROR = 'Internal Server Error',
   DATABASE_ERROR = 'Database Error',
@@ -62,6 +63,23 @@ export class NotFoundException extends ExceptionBase {
   readonly statusCode = 404;
 
   constructor(message: string = NotFoundException.message) {
+    super(message);
+  }
+}
+
+/**
+ * Used to refuse an HTTP method a route does not take. The thrower names the
+ * methods it does take in the `Allow` header.
+ *
+ * @class MethodNotAllowedException
+ * @extends {ExceptionBase}
+ */
+export class MethodNotAllowedException extends ExceptionBase {
+  static readonly message = ExceptionError.METHOD_NOT_ALLOWED;
+  readonly error = ExceptionError.METHOD_NOT_ALLOWED;
+  readonly statusCode = 405;
+
+  constructor(message: string = MethodNotAllowedException.message) {
     super(message);
   }
 }
