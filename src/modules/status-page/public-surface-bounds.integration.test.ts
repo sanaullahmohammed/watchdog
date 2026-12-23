@@ -68,12 +68,17 @@ describe('The public surface, bounded (retrospective R-5, R-15)', () => {
       /publicStatusPage may be selected once per operation/,
     );
 
-    // The measurement behind R-5: one request, a hundred compositions.
-    const hundred = await gqlResponse(
+    // The measurement behind R-5 was a hundred compositions in one request.
+    // A query's size stops that many now, and 30 is the most that fits in it.
+    const most = await gqlResponse(
       app,
-      `{ ${[...Array(100).keys()].map((n) => page(`a${n}`)).join(' ')} }`,
+      `{ ${[...Array(30).keys()].map((n) => page(`a${n}`)).join(' ')} }`,
     );
-    assert.equal(hundred.statusCode, 400, hundred.body.slice(0, 200));
+    assert.equal(most.statusCode, 400, most.body.slice(0, 200));
+    assert.match(
+      JSON.parse(most.body).errors[0].message,
+      /once per operation; this one selects it 30 times/,
+    );
   });
 
   it('tells a poller when nothing has changed, and prices the answer at no body', async () => {

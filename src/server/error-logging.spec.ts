@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import type { FastifyBaseLogger } from 'fastify';
 import postgres from 'postgres';
-import { logFailure } from '@/server/error-logging';
+import {
+  isRequestRefusal,
+  logFailure,
+  logSocketErrors,
+} from '@/server/error-logging';
 
 /**
  * Story 6.1: the message `logFailure` hands its logger. Checked on the call
@@ -75,4 +80,74 @@ describe('logFailure (story 6.1)', () => {
     assert.equal(calls[0]?.level, 'warn');
     assert.equal(calls[0]?.args[1], 'Authentication required');
   });
+});
+
+describe('logSocketErrors', () => {
+  /** A socket that raises `error`, and what is logged about it. */
+  function raise(error: Error) {
+    const { log, calls } = recordingLog();
+    const socket = new EventEmitter();
+    let library = 0;
+    socket.on('error', () => {
+      library += 1;
+    });
+    logSocketErrors(socket, log);
+    socket.emit('error', error);
+    assert.equal(library, 0, "the library's own listener is gone");
+    return calls;
+  }
+
+  it('logs a message that cannot be read at info, by its code alone', () => {
+    const error = Object.assign(new RangeError(`quotes ${ADDRESS}`), {
+      code: 'WS_ERR_INVALID_OPCODE',
+    });
+    assert.deepEqual(raise(error), [
+      {
+        level: 'info',
+        args: [
+          { code: 'WS_ERR_INVALID_OPCODE' },
+          'WebSocket closed on a message it could not read',
+        ],
+      },
+    ]);
+  });
+
+  it('logs any other error at error, whole', () => {
+    for (const error of [
+      new Error('no code'),
+      Object.assign(new Error('another code'), { code: 'EPIPE' }),
+      Object.assign(new Error('a code that is a number'), { code: 1006 }),
+    ]) {
+      assert.deepEqual(raise(error), [{ level: 'error', args: [error] }]);
+    }
+  });
+});
+
+const make = (code?: string, statusCode?: number) =>
+  Object.assign(new Error('boom'), {
+    ...(code === undefined ? {} : { code }),
+    ...(statusCode === undefined ? {} : { statusCode }),
+  });
+
+describe('isRequestRefusal', () => {
+  for (const [name, code, statusCode, expected] of [
+    ['an FST_ERR_ code with a 400', 'FST_ERR_CTP_INVALID_JSON_BODY', 400, true],
+    [
+      'an FST_ERR_ code with a 415',
+      'FST_ERR_CTP_INVALID_MEDIA_TYPE',
+      415,
+      true,
+    ],
+    ['a hang-up: ECONNRESET with a 400', 'ECONNRESET', 400, true],
+    ['an FST_ERR_ code with a 500', 'FST_ERR_REP_ALREADY_SENT', 500, false],
+    ['a 4xx with no code', undefined, 400, false],
+    ['a 4xx with another code', 'UNAUTHORIZED', 401, false],
+    ['a 400 with another code', 'MER_ERR_GQL_VALIDATION', 400, false],
+    ['ECONNRESET with no status', 'ECONNRESET', undefined, false],
+    ['ECONNRESET with another 4xx', 'ECONNRESET', 404, false],
+  ] as const) {
+    it(`${expected ? 'accepts' : 'refuses'} ${name}`, () => {
+      assert.equal(isRequestRefusal(make(code, statusCode)), expected);
+    });
+  }
 });

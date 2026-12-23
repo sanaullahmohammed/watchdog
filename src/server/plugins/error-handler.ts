@@ -1,7 +1,7 @@
 import { STATUS_CODES } from 'node:http';
 import type { FastifyError, FastifyErrorCodes, FastifyInstance } from 'fastify';
 import fp from 'fastify-plugin';
-import { logFailure } from '@/server/error-logging';
+import { isRequestRefusal, logFailure } from '@/server/error-logging';
 import {
   type ApiErrorResponse,
   apiErrorResponseSchema,
@@ -54,10 +54,11 @@ async function errorHandlerPlugin(fastify: FastifyInstance) {
 
     // Fastify refusing the request itself before any handler ran: a body that
     // is not the JSON its content type claims, one too large, a media type
-    // with no parser. The status is the caller's and the message describes
-    // their request, so both go back as they are. These once fell through to
-    // the 500 below, logged at error: any anonymous POST with a broken body
-    // wrote a level-50 line (Epic 3 retrospective, R-7).
+    // with no parser, or a client that hung up mid-body. The status is the
+    // caller's and the message describes their request, so both go back as
+    // they are. These once fell through to the 500 below, logged at error: any
+    // anonymous POST with a broken body wrote a level-50 line (Epic 3
+    // retrospective, R-7).
     if (isRequestRefusal(error)) {
       logFailure(request.log, error, error.statusCode, correlationId);
       return res.status(error.statusCode).send({
@@ -79,20 +80,6 @@ async function errorHandlerPlugin(fastify: FastifyInstance) {
 
   // Add the ExceptionResponse schema to the fastify instance
   fastify.addSchema(apiErrorResponseSchema);
-}
-
-/** A Fastify error with a 4xx status, raised before any route handler ran. */
-function isRequestRefusal(
-  error: FastifyError | Error,
-): error is FastifyError & { statusCode: number } {
-  const { code, statusCode } = error as Partial<FastifyError>;
-  return (
-    typeof code === 'string' &&
-    code.startsWith('FST_ERR_') &&
-    typeof statusCode === 'number' &&
-    statusCode >= 400 &&
-    statusCode < 500
-  );
 }
 
 // Export the plugin

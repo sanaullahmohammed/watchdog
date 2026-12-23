@@ -1,6 +1,6 @@
 import { type ExecutionResult, GraphQLError } from 'graphql';
 import mercurius, { ErrorWithProps, type MercuriusContext } from 'mercurius';
-import { logFailure } from '@/server/error-logging';
+import { isRequestRefusal, logFailure } from '@/server/error-logging';
 import { getRequestId } from '@/shared/app/app-request-context';
 import {
   ExceptionBase,
@@ -20,9 +20,10 @@ import {
  * validation wrapper, which is itself the `originalError`. It is recognised by
  * its code and by every member being a `GraphQLError` or Fastify's own
  * request-validation error, never by carrying a list: a native
- * `AggregateError` has one too, and names internal addresses. The wrapper for
- * a mutation sent by `GET` passes as well, on its code and its one fixed
- * message.
+ * `AggregateError` has one too, and names internal addresses. So does
+ * Fastify's refusal of a request it could not read, such as a body that is not
+ * JSON, by the rule REST uses (`isRequestRefusal`), and only on an error with
+ * no `path`.
  * Anything else a resolver threw is an internal fault, such as a Postgres
  * message or a connection failure naming the database host, and the caller
  * sees only "Internal Server Error" and the correlation id. The original is
@@ -48,7 +49,11 @@ export function graphqlErrorFormatter(
       !original ||
       original instanceof ExceptionBase ||
       original instanceof ErrorWithProps ||
-      isValidation(original)
+      isValidation(original) ||
+      // No `path` means no resolver threw it: what a resolver throws always
+      // has one, whatever code or status it copies. Some of GraphQL's own,
+      // such as an unknown `operationName`, have none either.
+      (!error.path && isRequestRefusal(original))
     ) {
       logFailure(log, original ?? error, statusOf(original), correlationId);
       return error;
@@ -102,26 +107,17 @@ function statusOf(original: Error | undefined): number {
 }
 
 /**
- * mercurius's own wrappers, by what they are. `MER_ERR_GQL_VALIDATION` carries
- * the query's errors, each a `GraphQLError`, or Fastify's own request
- * validation error (`FST_ERR_VALIDATION`); mercurius does not export the
- * class, so its code is its only identity, and the members check refuses any
- * other error that copies the code. `MER_ERR_METHOD_NOT_ALLOWED` carries one
- * fixed literal. Anything else with an `errors` list, such as an
+ * mercurius's own wrapper, by what it is. `MER_ERR_GQL_VALIDATION` carries the
+ * query's errors, each a `GraphQLError`, or Fastify's own request validation
+ * error (`FST_ERR_VALIDATION`); mercurius does not export the class, so its
+ * code is its only identity, and the members check refuses any other error
+ * that copies the code. Anything else with an `errors` list, such as an
  * `AggregateError`, is an internal fault. mercurius's `queryDepth`, which is
  * not configured here, would wrap `MER_ERR_GQL_QUERY_DEPTH` members, which
  * this check masks, so enabling it means revisiting the check.
  */
 function isValidation(error: Error): boolean {
   const { code, errors } = error as { code?: unknown; errors?: unknown };
-  if (code === 'MER_ERR_METHOD_NOT_ALLOWED') {
-    return (
-      Array.isArray(errors) &&
-      errors.length === 1 &&
-      (errors[0] as { message?: unknown } | undefined)?.message ===
-        'Operation cannot be performed via a GET request'
-    );
-  }
   return (
     code === 'MER_ERR_GQL_VALIDATION' &&
     Array.isArray(errors) &&

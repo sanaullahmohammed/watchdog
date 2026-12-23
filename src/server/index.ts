@@ -7,7 +7,7 @@ import RateLimit from '@fastify/rate-limit';
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import UnderPressure from '@fastify/under-pressure';
 import type { BetterAuthOptions } from 'better-auth';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import mercurius from 'mercurius';
 import env from '@/config/env';
 import { isRationedGraphqlRequest } from '@/server/anonymous-graphql';
@@ -15,17 +15,26 @@ import { auth } from '@/server/auth/auth';
 import { resolveActor } from '@/server/auth/organization-context';
 import { isTrustedOrigin } from '@/server/auth/trusted-origin';
 import { di } from '@/server/di';
+import {
+  logSocketErrors,
+  type SocketErrorSource,
+} from '@/server/error-logging';
 import { graphqlErrorFormatter } from '@/server/graphql-error-formatter';
 import { onePublicPagePerOperation } from '@/server/graphql-public-page-limit';
+import { graphqlQuerySizeRefusal } from '@/server/graphql-query-size';
+import { graphqlRequestRefusal } from '@/server/graphql-request-check';
 import getGQL from '@/server/plugins/gql';
 import organizationEventsResolver from '@/server/realtime/organization-events.resolver';
-import { TooManyRequestsException } from '@/shared/exceptions';
+import {
+  MethodNotAllowedException,
+  TooManyRequestsException,
+} from '@/shared/exceptions';
 
 /**
  * What the admin subscription needs of a WebSocket. `ws` is not a direct
  * dependency, so its types are not ours to import; this is the part used.
  */
-export type SubscriptionSocket = {
+export type SubscriptionSocket = SocketErrorSource & {
   readonly readyState: number;
   close(code?: number, reason?: string): void;
   terminate(): void;
@@ -36,7 +45,7 @@ export type SubscriptionSocket = {
 type WsHandler = (
   this: unknown,
   socket: SubscriptionSocket,
-  request: unknown,
+  request: FastifyRequest,
 ) => unknown;
 
 declare module 'mercurius' {
@@ -81,6 +90,13 @@ const CLOSE_GRACE_MS = 500;
 
 /** The close code for a server going away. */
 const GOING_AWAY_CLOSE_CODE = 1001;
+
+/**
+ * The most one message on a socket may hold, over all its frames. A
+ * `subscribe` is parsed with no limit of its own, so large messages from one
+ * socket made every other caller wait.
+ */
+const MAX_MESSAGE_BYTES = 16_384;
 
 /** ws's `readyState` for a socket that has finished closing. */
 const WS_CLOSED = 3;
@@ -140,14 +156,21 @@ export default async function createServer(fastify: FastifyInstance) {
   // plugins of its own, so neither the WebSocket server nor its hooks are
   // reachable from here. Its route still passes through this hook, which the
   // child contexts inherit and run before `@fastify/websocket`'s own, so the
-  // handler it is handed already watches each socket it is given.
-  fastify.addHook('onRoute', (routeOptions) => {
+  // handler it is handed already watches each socket it is given. In the hook,
+  // `this` is mercurius's context, which has the WebSocket server. `ws` reads
+  // its `maxPayload` at each upgrade, and mercurius offers no option for it.
+  fastify.addHook('onRoute', function (this: unknown, routeOptions) {
     const route = routeOptions as typeof routeOptions & {
       wsHandler?: WsHandler;
     };
     const wsHandler = route.wsHandler;
     if (route.url !== '/graphql' || typeof wsHandler !== 'function') return;
+    const { websocketServer } = this as {
+      websocketServer: { options: { maxPayload: number } };
+    };
+    websocketServer.options.maxPayload = MAX_MESSAGE_BYTES;
     route.wsHandler = function (this: unknown, socket, request) {
+      logSocketErrors(socket, request.log);
       watchSocket(socket);
       return wsHandler.call(this, socket, request);
     };
@@ -159,6 +182,20 @@ export default async function createServer(fastify: FastifyInstance) {
     graphiql: env.isDevelopment,
     defineMutation: true,
     errorFormatter: graphqlErrorFormatter,
+    // Keeps no query. The library would remember the last thousand or two that
+    // differ, each with its whole text. A comment counts against no limit
+    // below, so that is up to 1 MB each, and one anonymous caller could fill
+    // the memory. Reading a query again takes under a millisecond.
+    cache: false,
+    // Bounds a query's size: validation compares every pair of repeated
+    // fields, so one large query holds the process for seconds, and deep
+    // nesting overflows the parser's stack (ARCHITECTURE 5.4.1). Keep it well
+    // under 2,000, since that many open lists overflow. Full introspection is
+    // 184 tokens. It does not bound what a query asks for, since a fragment
+    // can be used many times: `graphql-query-size.ts` does that. A
+    // subscription is parsed without either, and is not validated, so the
+    // socket's message is capped instead.
+    graphql: { parseOptions: { maxTokens: 1_000 } },
     // One page per operation: aliasing the field is how a single request asks
     // for a hundred page compositions (Epic 3 retrospective, R-5).
     validationRules: [onePublicPagePerOperation],
@@ -199,6 +236,13 @@ export default async function createServer(fastify: FastifyInstance) {
     },
   });
 
+  // After the parser and before validation, which is where a query that asks
+  // for too much is slow.
+  fastify.graphql.addHook('preValidation', async (_schema, document) => {
+    const refusal = graphqlQuerySizeRefusal(document);
+    if (refusal) throw refusal;
+  });
+
   // Anonymous traffic is bounded by client IP. `global: false`, so only the
   // surfaces below opt in: the public page through its route's config, and
   // /graphql through the hook after it, which decides who is anonymous in
@@ -236,6 +280,18 @@ export default async function createServer(fastify: FastifyInstance) {
     throw new TooManyRequestsException(
       `Rate limit exceeded, retry in ${status.ttlInSeconds} seconds`,
     );
+  });
+
+  // What mercurius must not be handed: a `GET` or `HEAD` that is not the
+  // WebSocket upgrade, a missing query and a query that is JSON. After the
+  // limit above, so a refused request counts against it.
+  fastify.addHook('preHandler', async (request, reply) => {
+    const refusal = graphqlRequestRefusal(request);
+    if (!refusal) return;
+    if (refusal instanceof MethodNotAllowedException) {
+      reply.header('allow', 'POST');
+    }
+    throw refusal;
   });
 
   // Set sensible default security headers

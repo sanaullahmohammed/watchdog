@@ -1,4 +1,4 @@
-import type { FastifyBaseLogger } from 'fastify';
+import type { FastifyBaseLogger, FastifyError } from 'fastify';
 import { logMessageOf } from '@/shared/db/sql-debug';
 
 /**
@@ -39,4 +39,59 @@ export function logFailure(
       ? code
       : logMessageOf(error);
   log[level]({ statusCode, correlationId }, message);
+}
+
+/** What `logSocketErrors` needs of a WebSocket. */
+export type SocketErrorSource = {
+  on(
+    event: 'error',
+    listener: (error: Error & { code?: unknown }) => void,
+  ): unknown;
+  removeAllListeners(event: 'error'): unknown;
+};
+
+/**
+ * Logs a WebSocket's errors in place of `@fastify/websocket`, which logs every
+ * one at `error` with its stack. A message `ws` cannot read, whose code starts
+ * `WS_ERR_`, is the caller's doing, and anyone can send one. `log` is the
+ * upgrade request's logger, so the line names the request it belongs to.
+ */
+export function logSocketErrors(
+  socket: SocketErrorSource,
+  log: FastifyBaseLogger,
+): void {
+  socket.removeAllListeners('error');
+  socket.on('error', (error) => {
+    const { code } = error;
+    if (typeof code === 'string' && code.startsWith('WS_ERR_')) {
+      log.info({ code }, 'WebSocket closed on a message it could not read');
+      return;
+    }
+    log.error(error);
+  });
+}
+
+/**
+ * The request itself being refused: a Fastify error with a 4xx status, or a
+ * client that hung up in the middle of its body, which Node reports as
+ * `ECONNRESET` and Fastify stamps 400. A database or mail connection that
+ * resets has the same code and no status.
+ *
+ * It reads a code and a status, which any error can copy, so it cannot tell
+ * that no handler threw the error. Its caller must know that by other means,
+ * as GraphQL does by `path`. REST's error handler has no such mark, and relies
+ * on no handler throwing an error shaped like this.
+ */
+export function isRequestRefusal(
+  error: FastifyError | Error,
+): error is FastifyError & { statusCode: number } {
+  const { code, statusCode } = error as Partial<FastifyError>;
+  if (code === 'ECONNRESET') return statusCode === 400;
+  return (
+    typeof code === 'string' &&
+    code.startsWith('FST_ERR_') &&
+    typeof statusCode === 'number' &&
+    statusCode >= 400 &&
+    statusCode < 500
+  );
 }
