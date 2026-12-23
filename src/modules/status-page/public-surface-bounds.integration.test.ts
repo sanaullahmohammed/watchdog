@@ -223,6 +223,59 @@ describe('The public surface, bounded (retrospective R-5, R-15)', () => {
     }
   });
 
+  it('answers 304 to a weak tag, a list and *, and 404 to * on a missing page', async () => {
+    const get = await fetchPage({ origin: ORIGIN });
+    assert.equal(get.statusCode, 200);
+    const etag = get.headers.etag as string;
+
+    for (const method of ['GET', 'HEAD'] as const) {
+      for (const header of [`W/${etag}`, `"other", W/${etag}`, '*']) {
+        const res = await app.inject({
+          method,
+          url: `/status/${tag}`,
+          headers: { origin: ORIGIN, 'if-none-match': header },
+        });
+        const label = `${method} ${header}`;
+        assert.equal(res.statusCode, 304, label);
+        assert.equal(res.body, '', label);
+        assert.equal(res.headers['content-length'], undefined, label);
+        assert.equal(res.headers.etag, etag, label);
+        assert.equal(
+          res.headers['cache-control'],
+          get.headers['cache-control'],
+          label,
+        );
+        assertPublicHeaders(res.headers);
+      }
+
+      for (const slug of [`${tag}-missing`, 'Not_A_Slug']) {
+        const url = `/status/${slug}`;
+        const headers = { origin: ORIGIN };
+        const plain = await app.inject({ method, url, headers });
+        const miss = await app.inject({
+          method,
+          url,
+          headers: { ...headers, 'if-none-match': '*' },
+        });
+        const label = `${method} ${slug}`;
+        assert.equal(plain.statusCode, 404, label);
+        assert.equal(miss.statusCode, 404, label);
+        assert.equal(
+          miss.headers['content-length'],
+          plain.headers['content-length'],
+          label,
+        );
+        assert.equal(miss.headers.etag, undefined, label);
+        assert.equal(
+          miss.body.replace(/"correlationId":"[^"]*"/, ''),
+          plain.body.replace(/"correlationId":"[^"]*"/, ''),
+          label,
+        );
+        assertPublicHeaders(miss.headers);
+      }
+    }
+  });
+
   it('rations HEAD and GET of the page from one bucket', async () => {
     const limited = await buildApp({ logger: false });
     await limited.ready();

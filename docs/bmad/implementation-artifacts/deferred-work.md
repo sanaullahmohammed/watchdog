@@ -399,7 +399,7 @@ The story's two open entries (secret rotation, Compose dev secrets) moved to "Ai
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-8-follow-a-status-page-as-an-atom-feed.md`
   summary: The public surface's revalidation compares `If-None-Match` exactly, so a tag list, `*`, or a proxy-weakened `W/` tag never gets a 304, and neither the page nor the feed sends `Last-Modified`.
   evidence: `get-public-status-page.public.route.ts` and `get-atom-feed.public.route.ts` both test `req.headers['if-none-match'] === etag`; RFC 9110 13.1.2 uses weak comparison over a list. A gzip-ing reverse proxy weakens strong tags, so pollers behind one pay a full body every time (story 6.8 review, triage 24).
-  target: Epic 6 close-out PR 5, public revalidation. `Last-Modified` is the owner's call in that PR.
+  target: Epic 6 close-out PR 5, public revalidation. `Last-Modified` is the owner's call in that PR. RESOLVED by close-out PR 5 (2026-12-23): both routes compare through `matchesETag` (`src/shared/api/public-surface.ts`), covered by `src/shared/api/public-surface.spec.ts` and by `answers 304 to a weak tag, a list and *, and 404 to * on a missing page` in `src/modules/status-page/public-surface-bounds.integration.test.ts` and in `src/modules/notification/atom-feed.integration.test.ts`. The owner decided against `Last-Modified` (ARCHITECTURE 5.4.1).
 
 ## From Story 6.9 (2026-10-22)
 
@@ -473,3 +473,15 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
   summary: Most of `src/config/env.ts`'s variable-to-field mappings are pinned by no test. A swap between two values of the same type passes every suite, as the retention pair did until Epic 6 close-out PR 4. `NOTIFICATION_MAX_ATTEMPTS` → `notification.maxAttempts` is one example.
   evidence: Story 6.9 Review Triage Log #27 named the general gap, and close-out PR 4 pinned only the two retention settings. A general check would load the config with a distinct value for every variable and compare each field. `env.ts` validates at import, so that needs a pure mapping function or a spawned process.
   target: Epic 8, full suite in CI (NFR28): one mapping check over every `env.ts` field.
+- source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
+  summary: CodeQL never runs. `.github/workflows/codeql-analysis.yml` triggers only on pushes and pull requests to `main`, and the default branch is `master`.
+  evidence: Found while checking the README's claims on branch `docs/readme-what-runs-today` (2026-12-23). Both triggers list `branches: [main]`; `git ls-remote --symref origin HEAD` answers `refs/heads/master`. `ci.yml` lists both names, so only the security scan is affected.
+  target: Epic 8, CI hardening (audit F-11): trigger it on `master`, then triage what the first run reports.
+- source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
+  summary: The API docs at `/api-docs` still call the project "fastify-boilerplate", in the title and the description.
+  evidence: Found while checking the README's claims on branch `docs/readme-what-runs-today` (2026-12-23). `src/server/plugins/swagger.ts:11-13`.
+  target: Epic 8, before release: name WatchDog in both, and drop the commented-out boilerplate block below them.
+- source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
+  summary: Behind Apache with `mod_deflate`, a poller of the public page or the feed never gets a 304. Apache turns the tag `"x"` into `"x-gzip"`, which is a different tag, so the whole body is sent each time. Nothing tells an operator.
+  evidence: Close-out PR 5's review, #7 and #13. Apache documents that its default, `DeflateAlterETag AddSuffix` (2.4.58 and later), prevents 304 answers for compressed content, and that `NoChange` keeps the tag. The PR leaves this out on purpose (spec, Never), and `"X-gzip"` is pinned as no match in `src/shared/api/public-surface.spec.ts`.
+  target: Epic 8, trusted proxy (audit F-18): where the supported proxy setup is written down, say that Apache needs `DeflateAlterETag NoChange`.

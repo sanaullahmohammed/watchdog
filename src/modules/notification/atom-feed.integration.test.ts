@@ -511,6 +511,55 @@ describe('story 6.8: the Atom feed', () => {
     assertPublicHeaders(head.headers);
   });
 
+  it('answers 304 to a weak tag, a list and *, and 404 to * on a missing page', async () => {
+    const org = await newOrg();
+    await declareIncident(app, org.cookie);
+    const first = await get(org.slug);
+    assert.equal(first.statusCode, 200);
+    const etag = first.headers.etag as string;
+
+    for (const method of ['GET', 'HEAD'] as const) {
+      for (const header of [`W/${etag}`, `"other", W/${etag}`, '*']) {
+        const res = await get(
+          org.slug,
+          { 'if-none-match': header, origin: ORIGIN },
+          method,
+        );
+        const label = `${method} ${header}`;
+        assert.equal(res.statusCode, 304, label);
+        assert.equal(res.body, '', label);
+        assert.equal(res.headers['content-length'], undefined, label);
+        assert.equal(res.headers.etag, etag, label);
+        assert.equal(
+          res.headers['cache-control'],
+          first.headers['cache-control'],
+          label,
+        );
+        assertPublicHeaders(res.headers);
+      }
+
+      for (const slug of [`${tag}-missing`, 'Not_A_Slug']) {
+        const plain = await get(slug, {}, method);
+        const miss = await get(slug, { 'if-none-match': '*' }, method);
+        const label = `${method} ${slug}`;
+        assert.equal(plain.statusCode, 404, label);
+        assert.equal(miss.statusCode, 404, label);
+        assert.equal(
+          miss.headers['content-length'],
+          plain.headers['content-length'],
+          label,
+        );
+        assert.equal(miss.headers.etag, undefined, label);
+        assert.equal(
+          miss.body.replace(/"correlationId":"[^"]*"/, ''),
+          plain.body.replace(/"correlationId":"[^"]*"/, ''),
+          label,
+        );
+        assertPublicHeaders(miss.headers);
+      }
+    }
+  });
+
   it('reads past a batch that ends on a window row, with no repeat or gap', async () => {
     const org = await newOrg();
     const hidden = await createService(app, org.cookie, { isPublic: false });
