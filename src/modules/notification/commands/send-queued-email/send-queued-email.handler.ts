@@ -6,6 +6,7 @@ import { buildNotificationEmail } from '@/modules/notification/domain/notificati
 import { retryDelaySeconds } from '@/modules/notification/domain/retry-delay';
 import { unsubscribeLink } from '@/modules/notification/domain/unsubscribe-link';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import { publishable } from '@/shared/domain/public-page';
 import {
   type NotificationDeliveryEventPayload,
   notificationEmailFailedEvent,
@@ -95,13 +96,20 @@ export default function makeSendQueuedEmail({
           tx,
           delivery.subscriberId,
         );
-        const source = await publicHistoryRepository.sourceContent(
+        const content = await publicHistoryRepository.sourceContent(
           tx,
           delivery.sourceType,
           delivery.sourceId,
         );
         const org = await organizationBySlugRepository.findById(tx, orgId);
-        if (to === undefined || source === undefined || org === undefined) {
+        // The public rule again, on the source as it is now: it may have been
+        // hidden since queueing (DOMAIN, NotificationDelivery).
+        if (
+          to === undefined ||
+          content === undefined ||
+          org === undefined ||
+          publishable([content]).length === 0
+        ) {
           await deliveryRepository.drop(tx, delivery.id);
           return { kind: 'dropped' };
         }
@@ -128,7 +136,7 @@ export default function makeSendQueuedEmail({
           to,
           orgName: org.name,
           orgSlug: org.slug,
-          source,
+          source: content.source,
         };
       });
 

@@ -501,7 +501,7 @@ The unique key is what makes delivery at-least-once without being careless: a pa
   - The three maintenance sources are read from the window's own `created_at`, `started_at` and `completed_at`.
   - A `pending` delivery whose window has since been deleted is dropped, not sent (decided 2026-10-21, owner).
 
-**Who is told.** A subscriber is owed a change when they were `confirmed` before it was recorded, and are still `confirmed` when the delivery is created. The Public status page rule applies at the moment a delivery is created: a draft-era entry is never sent, and neither is anything about an incident or window the page would leave off. An unsubscribe stops every `pending` delivery for that subscriber.
+**Who is told.** A subscriber is owed a change when they were `confirmed` before it was recorded, and are still `confirmed` when the delivery is created. The Public status page rule applies when a delivery is created, and again each time it is claimed for sending (decided 2026-12-23, owner): a draft-era entry is never sent, and neither is anything about an incident or window the page would leave off. A `pending` delivery the page would now leave off is dropped, not sent. An unsubscribe stops every `pending` delivery for that subscriber.
 
 **Retention.** Deliveries in a final status (`sent`, `failed`, `abandoned`) are pruned after `NOTIFICATION_RETENTION_DAYS`, default 90. An unsubscribed subscriber is deleted after the same period, along with their remaining deliveries. A subscriber that never confirmed is deleted earlier, as Subscriber says.
 
