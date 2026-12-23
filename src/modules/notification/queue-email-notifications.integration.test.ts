@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { env } from '@/config';
 import { queueEmailNotificationCommand } from '@/modules/notification/commands/queue-email-notifications/queue-email-notifications.handler';
+import { sendQueuedEmailCommand } from '@/modules/notification/commands/send-queued-email/send-queued-email.handler';
 import { unsubscribeLink } from '@/modules/notification/domain/unsubscribe-link';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
@@ -632,6 +633,47 @@ describe('Story 6.6: work out who is owed each public change', () => {
         [subscriber, 'maintenance_started', a],
       ]),
     );
+  });
+
+  it('drops unsent what it queued for a window deleted before its services were read', async () => {
+    const org = await newOrg();
+    await insertConfirmedSubscriber(org.orgId, '-1 day');
+    const hidden = await createService(app, org.cookie, { isPublic: false });
+    const windowId = await scheduleMaintenance(app, org.cookie, {
+      affectedServiceIds: [hidden],
+    });
+    // The delete commits between the pass's scan and its services read.
+    const history = app.diContainer.resolve('publicHistoryRepository');
+    const sender = app.diContainer.resolve('emailSender');
+    const { maintenanceServices } = history;
+    const { send } = sender;
+    let sends = 0;
+    sender.send = async () => {
+      sends += 1;
+      return { outcome: 'accepted' };
+    };
+    try {
+      history.maintenanceServices = async (tx, ids) => {
+        await maintenanceAction(org, windowId, 'DELETE');
+        return maintenanceServices(tx, ids);
+      };
+      await pass(org.orgId);
+      history.maintenanceServices = maintenanceServices;
+
+      // The missing window reads as naming no service, so it is queued.
+      assert.equal((await deliveries(org.orgId)).length, 1);
+      assert.deepEqual(
+        await app.commandBus.execute(
+          sendQueuedEmailCommand({ orgId: org.orgId }),
+        ),
+        { outcome: 'dropped' },
+      );
+      assert.equal(sends, 0);
+      assert.equal((await deliveries(org.orgId)).length, 0);
+    } finally {
+      history.maintenanceServices = maintenanceServices;
+      sender.send = send;
+    }
   });
 
   it('writes nothing new on a repeat pass', async () => {

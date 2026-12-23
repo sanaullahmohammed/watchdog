@@ -515,7 +515,7 @@ Decided 2026-10-06 (DEC-NTF, `docs/bmad/planning-artifacts/sprint-change-proposa
 - **No lock is held across a send.**
   - A pass claims one due row at a time, the oldest, with `for no key update skip locked` in a short transaction. It leases the row by moving its `next_attempt_at` forward, then commits.
   - It sends outside any transaction, and records the outcome in a second transaction. So a slow SMTP server never holds a pool connection, and a crash mid-send leaves a lease that expires and is retried, which is the at-least-once rule.
-  - Before sending, a pass drops any `pending` delivery whose maintenance window has been deleted.
+  - Before sending, a pass drops any `pending` delivery whose maintenance window has been deleted, or whose incident or window the public page would now leave off. It reads the text and the affected services in one statement, so an edit cannot fall between the two.
 - **Retry numbers.**
   - The first retry waits `NOTIFICATION_RETRY_BASE_SECONDS` (default 60). Each later wait doubles, up to `NOTIFICATION_RETRY_MAX_DELAY_SECONDS` (default 3,600).
   - After `NOTIFICATION_MAX_ATTEMPTS` (default 8) the delivery is `abandoned`.

@@ -65,14 +65,19 @@ export type Scan<T> = { rows: T[]; through: string | null };
 export default function publicHistoryRepository() {
   return {
     /**
-     * What a delivery's source says now, for the email (story 6.7), or
-     * undefined when the row is gone. No lock.
+     * What a delivery's source says now, for the email (story 6.7), and every
+     * service it names, or undefined when the row is gone. One statement, so
+     * an edit cannot fall between the text and the services `publishable`
+     * judges it by. No lock.
      */
     async sourceContent(
       tx: TenantTransaction,
       sourceType: NotificationSourceType,
       sourceId: string,
-    ): Promise<NotificationSource | undefined> {
+    ): Promise<
+      | { source: NotificationSource; affectedServices: AffectedService[] }
+      | undefined
+    > {
       if (sourceType === 'incident_update') {
         const rows = await tx.sql<
           {
@@ -80,9 +85,20 @@ export default function publicHistoryRepository() {
             status: string;
             message: string;
             posted_at: Date;
+            affected_services: AffectedService[];
           }[]
         >`
-          select i.title, iu.status, iu.message, iu.created_at as posted_at
+          select i.title, iu.status, iu.message, iu.created_at as posted_at,
+                 coalesce((
+                   select json_agg(json_build_object(
+                     'serviceId', s.id,
+                     'visible', ${visibleService(tx, 's')}
+                   ))
+                   from incident_service_impacts isi
+                   join services s
+                     on s.id = isi.service_id and s.org_id = isi.org_id
+                   where isi.incident_id = i.id and isi.org_id = i.org_id
+                 ), '[]'::json) as affected_services
           from incident_updates iu
           join incidents i on i.id = iu.incident_id
           where iu.id = ${sourceId} and iu.org_id = ${tx.orgId}
@@ -90,11 +106,14 @@ export default function publicHistoryRepository() {
         const row = rows[0];
         if (!row) return undefined;
         return {
-          sourceType,
-          incidentTitle: row.title,
-          status: row.status,
-          message: row.message,
-          postedAt: row.posted_at,
+          source: {
+            sourceType,
+            incidentTitle: row.title,
+            status: row.status,
+            message: row.message,
+            postedAt: row.posted_at,
+          },
+          affectedServices: row.affected_services,
         };
       }
       const rows = await tx.sql<
@@ -105,23 +124,37 @@ export default function publicHistoryRepository() {
           scheduled_end_at: Date;
           started_at: Date | null;
           completed_at: Date | null;
+          affected_services: AffectedService[];
         }[]
       >`
-        select title, description, scheduled_start_at, scheduled_end_at,
-               started_at, completed_at
-        from maintenance
-        where id = ${sourceId} and org_id = ${tx.orgId}
+        select m.title, m.description, m.scheduled_start_at,
+               m.scheduled_end_at, m.started_at, m.completed_at,
+               coalesce((
+                 select json_agg(json_build_object(
+                   'serviceId', s.id,
+                   'visible', ${visibleService(tx, 's')}
+                 ))
+                 from maintenance_services ms
+                 join services s
+                   on s.id = ms.service_id and s.org_id = ms.org_id
+                 where ms.maintenance_id = m.id and ms.org_id = m.org_id
+               ), '[]'::json) as affected_services
+        from maintenance m
+        where m.id = ${sourceId} and m.org_id = ${tx.orgId}
       `;
       const row = rows[0];
       if (!row) return undefined;
       return {
-        sourceType,
-        title: row.title,
-        description: row.description,
-        scheduledStartAt: row.scheduled_start_at,
-        scheduledEndAt: row.scheduled_end_at,
-        startedAt: row.started_at,
-        completedAt: row.completed_at,
+        source: {
+          sourceType,
+          title: row.title,
+          description: row.description,
+          scheduledStartAt: row.scheduled_start_at,
+          scheduledEndAt: row.scheduled_end_at,
+          startedAt: row.started_at,
+          completedAt: row.completed_at,
+        },
+        affectedServices: row.affected_services,
       };
     },
 

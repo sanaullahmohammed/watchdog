@@ -23,8 +23,11 @@ import {
 } from '@/shared/events/notification.events';
 import { capturing } from '@/shared/testing/events';
 import {
+  archiveService,
+  createService,
   declareIncident,
   scheduleMaintenance,
+  updateService,
 } from '@/shared/testing/fixtures';
 import { holdTransaction, waitUntilBlockedBy } from '@/shared/testing/locks';
 import { messagesTo, uniqueRecipient } from '@/shared/testing/mailpit';
@@ -55,6 +58,19 @@ import { runNotificationPass } from '@/worker';
  *   earlier failure's last_error when a later claim sends";
  * - `abandon`'s `coalesce` made a plain `'EUNRECORDED'`: "keeps a recorded
  *   last_error when it abandons at claim".
+ *
+ * And from Epic 6 close-out PR 7, on the second public check at claim:
+ * - removing it: "drops a delivery about a window or incident edited to name
+ *   only hidden services";
+ * - `publishable` replaced by "every service is visible": "sends a delivery
+ *   naming one visible and one hidden service, or none";
+ * - `archived_at` left out of the visibility read: "drops a delivery whose only
+ *   service was hidden or archived since queueing";
+ * - `sourceContent` split into two statements, in either order: "reads a
+ *   window's text and services in one statement" and "reads an incident's text
+ *   and services in one statement";
+ * - the check moved below the attempt limit: "drops, not abandons, a hidden
+ *   delivery already at the attempt limit".
  */
 
 const tag = `snd-${randomBytes(4).toString('hex')}`;
@@ -512,6 +528,229 @@ describe('story 6.7: send owed emails, with retries', () => {
     assert.deepEqual(await send(org.orgId), { outcome: 'dropped' });
     assert.equal((await deliveries(org.orgId)).length, 0);
     assert.equal((await messagesTo(address)).length, 0);
+  });
+
+  const patch = async (org: Org, url: string, payload: object) => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1${url}`,
+      headers: { cookie: org.cookie, origin: TEST_ORIGIN },
+      payload,
+    });
+    assert.equal(response.statusCode, 200, response.body);
+  };
+
+  /** Sends everything, asserting no sent or failed event goes out. */
+  async function sendAllSilently(orgId: string) {
+    const sent = await capturing(app, notificationEmailSentEvent.type, () =>
+      capturing(app, notificationEmailFailedEvent.type, () => sendAll(orgId)),
+    );
+    assert.equal(sent.captured.length, 0);
+    assert.equal(sent.result.captured.length, 0);
+    return sent.result.result;
+  }
+
+  it('drops a delivery about a window or incident edited to name only hidden services', async () => {
+    const org = await newOrg();
+    const address = uniqueRecipient('snd');
+    await subscribe(org.orgId, address);
+    const hidden = await createService(app, org.cookie, { isPublic: false });
+    const windowId = await scheduleMaintenance(app, org.cookie);
+    const incidentId = await declareIncident(app, org.cookie);
+    await queue(org.orgId);
+    assert.equal((await deliveries(org.orgId)).length, 2);
+
+    await patch(org, `/maintenance/${windowId}`, {
+      title: `${tag} internal window`,
+      affectedServiceIds: [hidden],
+    });
+    await patch(org, `/incidents/${incidentId}`, {
+      title: `${tag} internal incident`,
+      affectedServices: [{ serviceId: hidden, impact: 'minor' }],
+    });
+
+    assert.deepEqual(await sendAllSilently(org.orgId), ['dropped', 'dropped']);
+    assert.equal((await deliveries(org.orgId)).length, 0);
+    assert.equal((await messagesTo(address)).length, 0);
+  });
+
+  it('drops a delivery whose only service was hidden or archived since queueing', async () => {
+    const org = await newOrg();
+    const address = uniqueRecipient('snd');
+    await subscribe(org.orgId, address);
+    const toHide = await createService(app, org.cookie);
+    const toArchive = await createService(app, org.cookie);
+    for (const serviceId of [toHide, toArchive]) {
+      await scheduleMaintenance(app, org.cookie, {
+        affectedServiceIds: [serviceId],
+      });
+      await declareIncident(app, org.cookie, {
+        affectedServices: [{ serviceId, impact: 'minor' }],
+      });
+    }
+    await queue(org.orgId);
+    assert.equal((await deliveries(org.orgId)).length, 4);
+
+    await updateService(app, org.cookie, toHide, { isPublic: false });
+    await archiveService(app, org.cookie, toArchive);
+
+    assert.deepEqual(
+      await sendAllSilently(org.orgId),
+      Array(4).fill('dropped'),
+    );
+    assert.equal((await deliveries(org.orgId)).length, 0);
+    assert.equal((await messagesTo(address)).length, 0);
+  });
+
+  it('drops at the next claim a delivery hidden after a failed first attempt', async () => {
+    const org = await newOrg();
+    await subscribe(org.orgId, uniqueRecipient('snd'));
+    const serviceId = await createService(app, org.cookie);
+    await scheduleMaintenance(app, org.cookie, {
+      affectedServiceIds: [serviceId],
+    });
+    await queue(org.orgId);
+    let calls = 0;
+    stubSend(async () => {
+      calls += 1;
+      return { outcome: 'transient', diagnostic: 'ETIMEDOUT' };
+    });
+    assert.equal((await send(org.orgId)).outcome, 'retrying');
+
+    await updateService(app, org.cookie, serviceId, { isPublic: false });
+    await makeDue(org.orgId);
+
+    assert.deepEqual(await sendAllSilently(org.orgId), ['dropped']);
+    assert.equal(calls, 1);
+    assert.equal((await deliveries(org.orgId)).length, 0);
+  });
+
+  it('drops, not abandons, a hidden delivery already at the attempt limit', async () => {
+    const org = await newOrg();
+    await subscribe(org.orgId, uniqueRecipient('snd'));
+    const serviceId = await createService(app, org.cookie);
+    await scheduleMaintenance(app, org.cookie, {
+      affectedServiceIds: [serviceId],
+    });
+    await queue(org.orgId);
+
+    await updateService(app, org.cookie, serviceId, { isPublic: false });
+    await setDelivery(org.orgId, 'attempts', 8);
+
+    assert.deepEqual(await sendAllSilently(org.orgId), ['dropped']);
+    assert.equal((await deliveries(org.orgId)).length, 0);
+  });
+
+  /**
+   * Sends one delivery, committing `edit` on another connection once the first
+   * `select` of `sourceContent` has returned and before anything else is read.
+   * Returns the outcome and what was handed to the sender.
+   */
+  async function sendEditedMidRead(orgId: string, edit: () => Promise<void>) {
+    const history = app.diContainer.resolve('publicHistoryRepository');
+    const { sourceContent } = history;
+    let fired = false;
+    let edited = false;
+    history.sourceContent = (tx, sourceType, sourceId) => {
+      const proxy = new Proxy(tx.sql, {
+        apply(target, thisArg, callArgs) {
+          const result = Reflect.apply(target, thisArg, callArgs);
+          const strings = callArgs[0] as unknown;
+          const text = Array.isArray(strings) ? strings.join(' ') : '';
+          if (!fired && /^\s*select\b/.test(text)) {
+            fired = true;
+            return (result as Promise<unknown>).then(async (rows) => {
+              await edit();
+              edited = true;
+              return rows;
+            });
+          }
+          return result;
+        },
+      });
+      return sourceContent({ ...tx, sql: proxy }, sourceType, sourceId);
+    };
+    const messages: EmailMessage[] = [];
+    stubSend(async (message) => {
+      messages.push(message);
+      return { outcome: 'accepted' };
+    });
+    try {
+      const { outcome } = await send(orgId);
+      assert.ok(edited, 'the edit committed during the read');
+      return { outcome, sent: JSON.stringify(messages) };
+    } finally {
+      history.sourceContent = sourceContent;
+    }
+  }
+
+  it("reads a window's text and services in one statement", async () => {
+    const org = await newOrg();
+    await subscribe(org.orgId, uniqueRecipient('snd'));
+    const visible = await createService(app, org.cookie);
+    const hidden = await createService(app, org.cookie, { isPublic: false });
+    const windowId = await scheduleMaintenance(app, org.cookie, {
+      title: `${tag} old title`,
+      affectedServiceIds: [visible],
+    });
+    await queue(org.orgId);
+
+    const { outcome, sent } = await sendEditedMidRead(org.orgId, () =>
+      patch(org, `/maintenance/${windowId}`, {
+        title: `${tag} new title`,
+        affectedServiceIds: [hidden],
+      }),
+    );
+
+    assert.equal(outcome, 'sent');
+    assert.ok(sent.includes(`${tag} old title`), sent);
+    assert.ok(!sent.includes(`${tag} new title`), sent);
+  });
+
+  it("reads an incident's text and services in one statement", async () => {
+    const org = await newOrg();
+    await subscribe(org.orgId, uniqueRecipient('snd'));
+    const visible = await createService(app, org.cookie);
+    const hidden = await createService(app, org.cookie, { isPublic: false });
+    const incidentId = await declareIncident(app, org.cookie, {
+      title: `${tag} old title`,
+      affectedServices: [{ serviceId: visible, impact: 'minor' }],
+    });
+    await queue(org.orgId);
+
+    const { outcome, sent } = await sendEditedMidRead(org.orgId, () =>
+      patch(org, `/incidents/${incidentId}`, {
+        title: `${tag} new title`,
+        affectedServices: [{ serviceId: hidden, impact: 'minor' }],
+      }),
+    );
+
+    assert.equal(outcome, 'sent');
+    assert.ok(sent.includes(`${tag} old title`), sent);
+    assert.ok(!sent.includes(`${tag} new title`), sent);
+  });
+
+  it('sends a delivery naming one visible and one hidden service, or none', async () => {
+    const org = await newOrg();
+    const address = uniqueRecipient('snd');
+    await subscribe(org.orgId, address);
+    const visible = await createService(app, org.cookie);
+    const hidden = await createService(app, org.cookie, { isPublic: false });
+    await scheduleMaintenance(app, org.cookie, {
+      affectedServiceIds: [visible, hidden],
+    });
+    await scheduleMaintenance(app, org.cookie);
+    await declareIncident(app, org.cookie, {
+      affectedServices: [
+        { serviceId: visible, impact: 'minor' },
+        { serviceId: hidden, impact: 'minor' },
+      ],
+    });
+    await declareIncident(app, org.cookie);
+    await queue(org.orgId);
+
+    assert.deepEqual(await sendAll(org.orgId), Array(4).fill('sent'));
+    assert.equal((await messagesTo(address, { atLeast: 4 })).length, 4);
   });
 
   it('drops a delivery whose subscriber is no longer confirmed', async () => {
