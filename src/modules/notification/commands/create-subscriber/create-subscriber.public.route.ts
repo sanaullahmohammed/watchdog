@@ -14,8 +14,9 @@ import { createSubscriberRequestDtoSchema } from './create-subscriber.schema';
 /**
  * `POST /status/:orgSlug/subscribers` (story 6.3, FR21). Anonymous, so it
  * carries 5.4.1's bounds: its own per-IP limit, the public headers on every
- * answer, and CORS without credentials. Every accepted request gets one
- * identical 202, whatever state the address is in.
+ * answer, and CORS without credentials. The command applies the organization's
+ * hourly cap. Every accepted request gets one identical 202, whatever state the
+ * address is in.
  */
 export default async function createSubscriber(fastify: FastifyRouteInstance) {
   // The confirmation emails the route started are finished before the app

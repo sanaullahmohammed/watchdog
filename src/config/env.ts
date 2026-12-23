@@ -174,6 +174,7 @@ export default {
       max: env.SUBSCRIBE_RATE_LIMIT_MAX,
       windowMs: env.SUBSCRIBE_RATE_LIMIT_WINDOW_MS,
     },
+    maxPerOrgPerHour: env.SUBSCRIBE_MAX_PER_ORG_PER_HOUR,
     confirmationTtlHours: env.SUBSCRIBER_CONFIRMATION_TTL_HOURS,
     confirmationResendSeconds: env.SUBSCRIBER_CONFIRMATION_RESEND_SECONDS,
     pendingGraceDays: env.SUBSCRIBER_PENDING_GRACE_DAYS,

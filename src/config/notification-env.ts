@@ -38,6 +38,9 @@ export const notificationEnvProperties = {
     default: 3_600_000,
     minimum: 1_000,
   }),
+  // How many subscribe requests one organization takes in an hour, counted in
+  // each api process (ARCHITECTURE 5.6).
+  SUBSCRIBE_MAX_PER_ORG_PER_HOUR: Type.Integer({ default: 200, minimum: 1 }),
   SUBSCRIBER_CONFIRMATION_TTL_HOURS: Type.Integer({
     default: 24,
     minimum: 1,

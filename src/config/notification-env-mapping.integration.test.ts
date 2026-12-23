@@ -9,6 +9,9 @@ import { describe, it } from 'node:test';
  * so swapping them in `env.ts` would pass every other suite, because the prune
  * suite ages its rows from the mapped values.
  *
+ * The subscribe cap is checked here too, because its own suite lowers the
+ * mapped field, so a wrong mapping would pass it.
+ *
  * An integration test although it needs no database: `env.ts` validates the
  * whole environment at import, and CI's unit job has no `.env`. Like the other
  * `src/config` suites, it reads the config in a spawned process, so the values
@@ -18,7 +21,7 @@ import { describe, it } from 'node:test';
 
 const REPO_ROOT = join(__dirname, '..', '..');
 
-function readRetention() {
+function readConfig(expression: string, variables: Record<string, string>) {
   return new Promise<{ code: number | null; output: string }>(
     (resolve, reject) => {
       const child = spawn(
@@ -27,15 +30,11 @@ function readRetention() {
           '--import',
           'tsx',
           '-e',
-          "const c = require('./src/config/env.ts').default; console.log('RETENTION=' + JSON.stringify({ retentionDays: c.notification.retentionDays, pendingGraceDays: c.subscribe.pendingGraceDays }))",
+          `const c = require('./src/config/env.ts').default; console.log('CONFIG=' + JSON.stringify(${expression}))`,
         ],
         {
           cwd: REPO_ROOT,
-          env: {
-            ...process.env,
-            NOTIFICATION_RETENTION_DAYS: '11',
-            SUBSCRIBER_PENDING_GRACE_DAYS: '22',
-          },
+          env: { ...process.env, ...variables },
         },
       );
       let output = '';
@@ -57,17 +56,43 @@ function readRetention() {
   );
 }
 
+/** The object `expression` names, as the spawned process loaded it. */
+async function loaded(expression: string, variables: Record<string, string>) {
+  const result = await readConfig(expression, variables);
+  assert.equal(result.code, 0, result.output);
+  const line = result.output.split('\n').find((l) => l.startsWith('CONFIG='));
+  assert.ok(line, result.output);
+  return JSON.parse((line as string).slice('CONFIG='.length));
+}
+
 describe('story 6.9: the retention settings', () => {
   it('maps NOTIFICATION_RETENTION_DAYS and SUBSCRIBER_PENDING_GRACE_DAYS to their own fields', async () => {
-    const result = await readRetention();
-    assert.equal(result.code, 0, result.output);
-    const line = result.output
-      .split('\n')
-      .find((l) => l.startsWith('RETENTION='));
-    assert.ok(line, result.output);
-    assert.deepEqual(JSON.parse((line as string).slice('RETENTION='.length)), {
-      retentionDays: 11,
-      pendingGraceDays: 22,
+    const value = await loaded(
+      '{ retentionDays: c.notification.retentionDays, pendingGraceDays: c.subscribe.pendingGraceDays }',
+      {
+        NOTIFICATION_RETENTION_DAYS: '11',
+        SUBSCRIBER_PENDING_GRACE_DAYS: '22',
+      },
+    );
+    assert.deepEqual(value, { retentionDays: 11, pendingGraceDays: 22 });
+  });
+});
+
+describe('the subscribe cap setting', () => {
+  it('maps SUBSCRIBE_MAX_PER_ORG_PER_HOUR to subscribe.maxPerOrgPerHour', async () => {
+    const value = await loaded('c.subscribe.maxPerOrgPerHour', {
+      SUBSCRIBE_MAX_PER_ORG_PER_HOUR: '33',
     });
+    assert.equal(value, 33);
+  });
+
+  it('fails boot on 0, a negative or a fraction, naming the variable', async () => {
+    for (const bad of ['0', '-1', '1.5']) {
+      const result = await readConfig('c.subscribe', {
+        SUBSCRIBE_MAX_PER_ORG_PER_HOUR: bad,
+      });
+      assert.notEqual(result.code, 0, bad);
+      assert.match(result.output, /SUBSCRIBE_MAX_PER_ORG_PER_HOUR/, bad);
+    }
   });
 });
