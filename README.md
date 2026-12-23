@@ -1,13 +1,18 @@
 # WatchDog
 
-WatchDog is a self-hosted, multi-tenant status page platform for teams that want Statuspage-style service visibility without handing core operations to a managed SaaS. Organizations manage services, incidents, scheduled maintenance, endpoint monitoring, public status pages, notifications, and human-gated AI assistance from one backend-first application that runs locally through Docker Compose.
+WatchDog is a self-hosted, multi-tenant status page platform for teams that want Statuspage-style service visibility without handing core operations to a managed SaaS. Organizations manage services, incidents, scheduled maintenance, endpoint monitoring, public status pages, and notifications from one backend-first application that runs locally through Docker Compose. Human-gated AI assistance is planned.
 
 ## Current status
 
-WatchDog is being built in phases (see [ROADMAP.md](./docs/genesis/ROADMAP.md)). v1 is an API: it serves JSON and GraphQL for an integrator to render, and ships no browser UI. As of 2026-10-06:
+WatchDog is being built in phases (see [ROADMAP.md](./docs/genesis/ROADMAP.md)). v1 is an API: it serves JSON and GraphQL for an integrator to render, and ships no browser UI. As of 2026-12-23:
 
-- **Runs today:** sign-up, organizations and active-organization switching (Better Auth); services, groups, archive/restore and manual status overrides; incidents with an append-only timeline; scheduled maintenance that starts and completes on time; one effective status per service; the public status payload as JSON at `/status/:orgSlug` and as GraphQL `publicStatusPage`; the admin REST and GraphQL API, with Swagger at `/api-docs`; a demo seed.
-- **Planned for v1, not built yet:** synthetic monitoring and draft auto-incidents; 90-day uptime data (the field exists and is empty); live updates over SSE and GraphQL subscriptions; email notifications, RSS/Atom and the subscribe flow; AI assistance.
+- **Runs today:** sign-up, organizations and active-organization switching (Better Auth); services, groups, archive/restore and manual status overrides; incidents with an append-only timeline; scheduled maintenance that starts and completes on time; monitoring checks, draft incidents after repeated failures and 90-day uptime data; one effective status per service; the public status page as JSON and as GraphQL `publicStatusPage`, with a live stream; admin GraphQL subscriptions; email subscriptions and an Atom feed; the admin REST and GraphQL API, with Swagger at `/api-docs`; a demo seed.
+- **Try it:** these need no sign-in, and Compose serves them at `http://localhost:3000`. `:orgSlug` is an organization's slug, such as `acme-demo` after `pnpm run db:seed`.
+  - `GET /status/:orgSlug`: status page JSON
+  - `GET /status/:orgSlug/events`: live stream (SSE)
+  - `GET /status/:orgSlug/feed.atom`: Atom feed
+  - `POST /status/:orgSlug/subscribers` with `{"email": "you@example.com"}`: subscribe. Under Compose, the emails land in Mailpit at `http://localhost:8025`.
+- **Planned for v1, not built yet:** AI assistance; hardening and release.
 - **Progress:** [`sprint-status.yaml`](./docs/bmad/implementation-artifacts/sprint-status.yaml).
 
 ## v1 scope
@@ -24,21 +29,21 @@ Service/component management, grouping, archive/restore, and manual status overr
 
 Incident lifecycle, append-only updates, affected services, scheduled maintenance windows, and status transitions; see [DOMAIN.md](./docs/genesis/DOMAIN.md).
 
-### Monitoring (planned)
+### Monitoring (built)
 
-Synthetic HTTP(S), TCP, keyword-match, and SSL-expiry checks run by the worker, with draft auto-incidents after repeated failures; see [DOMAIN.md](./docs/genesis/DOMAIN.md) and [ARCHITECTURE.md](./docs/genesis/ARCHITECTURE.md).
+Synthetic HTTP(S), TCP, keyword-match, and SSL-expiry checks run by the worker, with draft auto-incidents after repeated failures and daily uptime rollups; see [DOMAIN.md](./docs/genesis/DOMAIN.md) and [ARCHITECTURE.md](./docs/genesis/ARCHITECTURE.md).
 
-### Real-time (planned)
+### Real-time (built)
 
 Public SSE and admin GraphQL subscriptions receive domain-event fanout through the shared real-time backplane; see [ARCHITECTURE.md](./docs/genesis/ARCHITECTURE.md).
 
-### Public Page (built as JSON; live updates and uptime data planned)
+### Public Page (built as JSON)
 
-Per-organization public status payload at `/status/:orgSlug`, with live updates and 90-day uptime history to come; see [DOMAIN.md](./docs/genesis/DOMAIN.md).
+Per-organization public status payload at `/status/:orgSlug`, with live updates and 90-day uptime history; see [DOMAIN.md](./docs/genesis/DOMAIN.md).
 
-### Notifications (planned)
+### Notifications (built)
 
-Local demoable email through Mailpit, RSS/Atom feeds, and public email subscription flow; see [DOMAIN.md](./docs/genesis/DOMAIN.md) and [ROADMAP.md](./docs/genesis/ROADMAP.md).
+Local demoable email through Mailpit, an Atom feed, and public email subscribe, confirm and unsubscribe; see [DOMAIN.md](./docs/genesis/DOMAIN.md) and [ROADMAP.md](./docs/genesis/ROADMAP.md).
 
 ### Agentic-AI (planned)
 
@@ -50,17 +55,17 @@ Human-in-the-loop incident copilot, natural-language status-history query, and w
 |---|---|
 | Runtime | TypeScript on Node >= 24, run through `tsx` in development and compiled with `tsc` + `resolve-tspaths` for production |
 | Framework | Fastify 5, Awilix DI, Pino logs, Clean Architecture / DDD / CQRS / vertical slices |
-| Data | PostgreSQL, raw SQL through `postgres.js`, repository ports/adapters, DBMate migrations and seeds; status values stored as `text` with `CHECK` constraints |
-| API | REST under `/api` with TypeBox schemas and Swagger at `/api-docs`; GraphQL through Mercurius |
+| Data | PostgreSQL, raw SQL through `postgres.js`, repository ports/adapters, DBMate migrations, a seed script; status values stored as `text` with `CHECK` constraints |
+| API | REST under `/api` with TypeBox schemas and Swagger at `/api-docs`; public routes under `/status`; GraphQL through Mercurius at `/graphql` |
 | Realtime | Public REST + SSE; admin GraphQL subscriptions; Postgres `LISTEN/NOTIFY` for cross-process fanout |
 | Auth | Better Auth as a self-hosted Fastify plugin, outside the CQRS bus |
-| Testing | `node:test` unit/integration specs beside source, Cucumber/Gherkin E2E, k6 load tests |
-| Tooling | pnpm, single package (not a workspace), Biome lint/format, OpenTelemetry off by default |
-| Packaging | Multi-stage Alpine Dockerfile, non-root runtime, healthcheck, Docker Compose |
+| Testing | `node:test` unit/integration specs beside source, Cucumber/Gherkin E2E, a two-process Compose test, k6 load tests |
+| Tooling | pnpm, single package (not a workspace), Biome lint/format, dependency-cruiser |
+| Packaging | Multi-stage Alpine Dockerfile, non-root runtime, Docker Compose with healthchecks |
 
 ## Architecture at a glance
 
-WatchDog follows the backend boilerplate's Clean Architecture, DDD, CQRS, functional-programming, and vertical-slice conventions. Feature code lives under `src/modules/<feature>/`, and modules do not import each other directly; cross-module request/response work goes through command/query buses, while fire-and-forget work goes through events. The runtime uses two entrypoints from one image: `api` serves REST, GraphQL, auth, and real-time clients, while `worker` runs maintenance transitions and status reconciliation today, and takes on monitoring, rollups, retention and notification work as those phases land. The in-process event bus remains useful inside a single process, but `api` and `worker` do not share memory, so cross-process and client fanout uses Postgres `LISTEN/NOTIFY` as the backplane. Tenant isolation is shared-database, row-scoped by `org_id`, and Postgres RLS is the tenant boundary: no repository adds its own `org_id` predicate, so `api` and `worker` refuse to start as a role RLS does not bind.
+WatchDog follows the backend boilerplate's Clean Architecture, DDD, CQRS, functional-programming, and vertical-slice conventions. Feature code lives under `src/modules/<feature>/`, and modules do not import each other directly; cross-module request/response work goes through command/query buses, while fire-and-forget work goes through events. The runtime uses two entrypoints from one image: `api` serves REST, GraphQL, auth, and real-time clients, while `worker` runs maintenance transitions, status and draft-incident reconciliation, monitor checks, uptime rollups, retention and notification emails. The in-process event bus remains useful inside a single process, but `api` and `worker` do not share memory, so cross-process and client fanout uses Postgres `LISTEN/NOTIFY` as the backplane. Tenant isolation is shared-database, row-scoped by `org_id`, and Postgres RLS is the tenant boundary: isolation does not depend on a repository remembering an `org_id` predicate, so `api` and `worker` refuse to start as a role RLS does not bind.
 
 For the full architecture, see [ARCHITECTURE.md](./docs/genesis/ARCHITECTURE.md).
 
@@ -112,14 +117,15 @@ Script names, confirmed against the scaffold:
 | `pnpm run start:api` / `start:worker` | Production entrypoints over `dist` |
 | `pnpm run check` | Biome format + lint, `tsc --noEmit`, dependency-cruiser |
 | `pnpm run test` / `test:unit` | `node:test` specs beside source; no database required |
-| `pnpm run test:integration` | Tenant-isolation suite; needs a migrated database and a `DATABASE_URL` pointing at `watchdog_app` |
-| `pnpm run test:e2e` | Cucumber scenarios in `tests/`, against a live server on a free port and a migrated database. Each scenario builds its own organization through the API and removes it afterwards; none reads the seed |
+| `pnpm run test:integration` | Integration suites, including tenant isolation; needs a migrated database, Mailpit, a `DATABASE_URL` pointing at `watchdog_app` and `DBMATE_DATABASE_URL` pointing at the owner |
+| `pnpm run test:e2e` | Cucumber scenarios in `tests/`, against a live server on a free port, a migrated database and Mailpit. Each scenario builds its own organization through the API and removes it afterwards; none reads the seed |
+| `pnpm run test:compose` | Proves a worker event reaches an `api` client across processes, on its own stack; see [`docker-compose.backplane.yml`](./docker-compose.backplane.yml) |
 | `pnpm run test:k6:smoke` / `test:k6:load` | k6 profiles in `tests/load` |
 | `pnpm run db:migrate` | DBMate, reading `DBMATE_DATABASE_URL` rather than `DATABASE_URL` |
 | `pnpm run db:seed` | Creates a demo organization, `acme-demo`, through the application's own commands and prints the sign-in. A second run is a no-op; refuses under `NODE_ENV=production` |
 | `pnpm run auth:schema:check` | Fails if Better Auth expects schema no migration provides |
 
-Configuration is read only through `src/config/env.ts`. env-schema validates `.env` and returns an object; it never writes to `process.env`, so a module reading `process.env` directly sees nothing from `.env`.
+Configuration is read only through `src/config/`. env-schema validates `.env` and returns an object; it never writes to `process.env`, so a module reading `process.env` directly sees nothing from `.env`.
 
 ## Repo layout
 
@@ -140,6 +146,7 @@ watchdog/
 │       └── ROADMAP.md
 ├── scripts/           # auth schema drift check
 ├── biome.json
+├── docker-compose.backplane.yml
 ├── docker-compose.yml
 ├── Dockerfile
 ├── package.json
@@ -151,12 +158,16 @@ watchdog/
 │   │   ├── service/
 │   │   ├── incident/
 │   │   ├── maintenance/
-│   │   └── status-page/       # planned: monitoring/, notification/, ai/
+│   │   ├── monitoring/
+│   │   ├── notification/
+│   │   └── status-page/       # planned: ai/
 │   ├── server/
-│   │   └── auth/              # Better Auth instance, active-org and role resolution
-│   ├── shared/                # tenant transactions, cross-module event contracts
+│   │   ├── auth/              # Better Auth instance, active-org and role resolution
+│   │   └── realtime/          # LISTEN connection, admin subscription
+│   ├── shared/                # tenant transactions, event contracts, realtime hub
 │   └── ...
 ├── tests/
+│   ├── compose/       # two-process backplane test
 │   ├── load/          # k6 smoke + load profiles
 │   ├── support/       # Cucumber world and hooks
 │   └── ...
