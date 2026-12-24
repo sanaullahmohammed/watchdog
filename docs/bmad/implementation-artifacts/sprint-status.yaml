@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-06-2026 12:00
-last_updated: 10-27-2026 17:30
+last_updated: 12-24-2026 03:59
 project: watchdog
 project_key: NOKEY
 tracking_system: file-system
@@ -100,7 +100,7 @@ development_status:
   5-16-reconcile-missed-drafts-each-pass: done
   epic-5-retrospective: done
 
-  epic-6: in-progress
+  epic-6: done
   6-1-subscriber-addresses-never-reach-the-logs: done
   6-2-send-email-through-smtp: done
   6-3-subscribe-to-an-organization-s-status-page: done
@@ -111,7 +111,7 @@ development_status:
   6-8-follow-a-status-page-as-an-atom-feed: done
   6-9-prune-old-deliveries-and-subscribers: done
   6-10-prove-subscribe-to-unsubscribe-end-to-end: done
-  epic-6-retrospective: optional
+  epic-6-retrospective: done
 
   epic-7: backlog
   epic-7-retrospective: optional
@@ -166,7 +166,7 @@ action_items:
   - epic: 3
     action: "Item 21: container smoke test in CI against the built image (Epic 8)"
     owner: "dev loop"
-    status: open
+    status: in-progress
   - epic: 3
     action: "Item 22: a GraphQL mutation test per command (story 9.11)"
     owner: "dev loop"
@@ -361,3 +361,69 @@ action_items:
     owner: "dev loop"
     status: open
     ref: "docs/bmad/implementation-artifacts/epic-4-retro-2026-10-21.md"
+  - id: "epic-6-retro-item-1-emails-in-order"
+    epic: 6
+    action: "Item 1: send a subscriber's emails in the order the changes were queued
+      (DR-1; before Epic 7)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-2-organization-slug-and-name-rules"
+    epic: 6
+    action: "Item 2: an organization's slug cannot change, and its name is one line
+      of at most 120 characters without a link (DR-2, DR-3; wording W7 approved 2026-12-24;
+      before Epic 7)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-3-codeql-on-master"
+    epic: 6
+    action: "Item 3: run CodeQL on master, then sort what the first run reports (before
+      Epic 7)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-4-refuse-example-secrets"
+    epic: 6
+    action: "Item 4: refuse to start with an example secret when the address is not
+      localhost, and open Compose's ports to the same machine only (before Epic 7)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-5-tests-for-unguarded-promises"
+    epic: 6
+    action: "Item 5: tests for the 14 unguarded promises and the shared link secret,
+      and more time for the api to start in one test (VG-1 to VG-3; before Epic 7)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-6-documents-and-story-rules"
+    epic: 6
+    action: "Item 6: bring epics.md, ARCHITECTURE, AGENTS.md and deferred-work.md
+      up to date, and add the story rules (AV-5, P1 to P4; wording W1 to W6 approved
+      2026-12-24; before Epic 7)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-7-before-a-real-mail-server"
+    epic: 6
+    action: "Item 7: before a real mail server is used, settle refusals of WatchDog
+      itself, dead addresses, a missing public address and mail settings in Compose
+      (DR-4, DR-10 to DR-12; Epic 8)"
+    owner: "owner (rules), then dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-8-sending-speed"
+    epic: 6
+    action: "Item 8: no idle interval, a warning when the sending budget shrinks,
+      and fair turns (DR-7 to DR-9; Epic 8)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-6-retro-item-9-small-hardening"
+    epic: 6
+    action: "Item 9: a grace period for the api, log lines of damaged links, no-store
+      on refusals, and the shared route code (DR-5, DR-6, AV-3, AV-6; Epic 8)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
