@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-06-2026 12:00
-last_updated: 12-24-2026 03:59
+last_updated: 12-24-2026 10:25
 project: watchdog
 project_key: NOKEY
 tracking_system: file-system
@@ -366,7 +366,7 @@ action_items:
     action: "Item 1: send a subscriber's emails in the order the changes were queued
       (DR-1; before Epic 7)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
   - id: "epic-6-retro-item-2-organization-slug-and-name-rules"
     epic: 6
@@ -374,28 +374,28 @@ action_items:
       of at most 120 characters without a link (DR-2, DR-3; wording W7 approved 2026-12-24;
       before Epic 7)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
   - id: "epic-6-retro-item-3-codeql-on-master"
     epic: 6
     action: "Item 3: run CodeQL on master, then sort what the first run reports (before
       Epic 7)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
   - id: "epic-6-retro-item-4-refuse-example-secrets"
     epic: 6
     action: "Item 4: refuse to start with an example secret when the address is not
       localhost, and open Compose's ports to the same machine only (before Epic 7)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
   - id: "epic-6-retro-item-5-tests-for-unguarded-promises"
     epic: 6
     action: "Item 5: tests for the 14 unguarded promises and the shared link secret,
       and more time for the api to start in one test (VG-1 to VG-3; before Epic 7)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
   - id: "epic-6-retro-item-6-documents-and-story-rules"
     epic: 6
@@ -403,7 +403,7 @@ action_items:
       up to date, and add the story rules (AV-5, P1 to P4; wording W1 to W6 approved
       2026-12-24; before Epic 7)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
   - id: "epic-6-retro-item-7-before-a-real-mail-server"
     epic: 6
