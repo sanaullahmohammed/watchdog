@@ -18,6 +18,7 @@ import { capturing } from '@/shared/testing/events';
 import { captureLogs } from '@/shared/testing/logs';
 import { messagesTo, uniqueRecipient } from '@/shared/testing/mailpit';
 import { signUpWithOrg } from '@/shared/testing/tenant';
+import { watchTransactions } from '@/shared/testing/transactions';
 
 /**
  * Story 6.4: confirm and unsubscribe through the emailed links. Confirm links
@@ -169,6 +170,23 @@ describe('Story 6.4: confirm and unsubscribe through the emailed links', () => {
       );
       expectInvalid(again.result);
       assert.equal(again.captured.length, 0);
+    });
+
+    it('announces a confirmation only after the commit', async () => {
+      const { email, path } = await subscribeForLink();
+      const watch = await watchTransactions(orgId);
+      try {
+        const inside: boolean[] = [];
+        const { id } = await rowFor(email);
+        app.eventBus.on(subscriberConfirmedEvent.type, (event) => {
+          const { payload } = event as { payload: { subscriberId: string } };
+          if (payload.subscriberId === id) inside.push(watch.anyOpen());
+        });
+        assert.equal((await call('GET', path)).statusCode, 200);
+        assert.deepEqual(inside, [false]);
+      } finally {
+        watch.restore();
+      }
     });
 
     it('refuses an expired token and leaves the row alone', async () => {
@@ -452,6 +470,19 @@ describe('Story 6.4: confirm and unsubscribe through the emailed links', () => {
       assert.equal(bad.body, '');
       assert.match(String(bad.headers['content-type']), /^text\/plain/);
       assert.equal((await rowFor(email)).status, 'confirmed');
+    });
+
+    it('keeps the resend window after an unsubscribe', async () => {
+      const { email } = await subscribeForLink();
+      const { id } = await rowFor(email);
+      assert.equal((await call('GET', unsubscribePath(id))).statusCode, 200);
+
+      assert.equal((await subscribe(email)).statusCode, 202);
+      await app.diContainer.cradle.confirmationSendsService.drain();
+
+      assert.equal((await rowFor(email)).status, 'unsubscribed');
+      // Only the first confirmation.
+      assert.equal((await messagesTo(email)).length, 1);
     });
 
     it('kills a pending confirm link, and a resubscribe can confirm again', async () => {

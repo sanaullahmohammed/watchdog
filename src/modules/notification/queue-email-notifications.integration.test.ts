@@ -45,6 +45,12 @@ import { runNotificationPass } from '@/worker';
  * - a delivery due later than it is queued: "owes each confirmed subscriber a
  *   posted update, and announces each row by ids". The send suite cannot see
  *   it, because it makes every row due earlier.
+ *
+ * And from the Epic 6 retrospective (VG-1):
+ * - `advance`'s `greatest` on `maintenance_read_at` made a plain assignment:
+ *   "keeps how far maintenance was read through a quiet pass";
+ * - the unsubscribe's delete limited to `attempts = 0`: "removes a delivery
+ *   that waits for a retry".
  */
 
 const HOUR = 60 * 60 * 1000;
@@ -708,6 +714,38 @@ describe('Story 6.6: work out who is owed each public change', () => {
     assert.equal(captured.length, 0);
   });
 
+  it('keeps how far maintenance was read through a quiet pass', async () => {
+    const org = await newOrg();
+    await insertConfirmedSubscriber(org.orgId, '-1 day');
+    await scheduleMaintenance(app, org.cookie);
+    await pass(org.orgId);
+    assert.equal((await deliveries(org.orgId)).length, 1);
+
+    // Both back by the same time: the window is past the overlap, and the
+    // cursor still stands exactly on it.
+    const seconds = env.notification.cursorOverlapSeconds + 3_600;
+    await withTenantTransaction(org.orgId, async ({ sql: tx }) => {
+      await tx`
+        update maintenance
+        set created_at = created_at - make_interval(secs => ${seconds})
+      `;
+      await tx`
+        update notification_cursors
+        set maintenance_read_at =
+          maintenance_read_at - make_interval(secs => ${seconds})
+      `;
+    });
+    await pass(org.orgId);
+    // As the prune would, so only the cursor stops a second email.
+    await withTenantTransaction(
+      org.orgId,
+      ({ sql: tx }) => tx`delete from notification_deliveries`,
+    );
+    await pass(org.orgId);
+
+    assert.deepEqual(await owed(org.orgId), []);
+  });
+
   it('owes an entry that commits after a later one was read, on the next pass', async () => {
     const org = await newOrg();
     const subscriber = await insertConfirmedSubscriber(org.orgId, '-1 day');
@@ -838,6 +876,26 @@ describe('Story 6.6: work out who is owed each public change', () => {
       const again = await unsubscribe(org, subscriber);
       assert.equal(again.statusCode, 200, again.body);
       assert.equal(await pendingOf(subscriber), 0);
+    });
+
+    it('removes a delivery that waits for a retry', async () => {
+      const org = await newOrg();
+      const subscriber = await insertConfirmedSubscriber(org.orgId, '-1 day');
+      await declareIncident(app, org.cookie);
+      await pass(org.orgId);
+      await withTenantTransaction(
+        org.orgId,
+        ({ sql: tx }) => tx`
+          update notification_deliveries
+          set attempts = 1, next_attempt_at = now() + interval '1 hour'
+        `,
+      );
+      assert.equal((await deliveries(org.orgId)).length, 1);
+
+      const response = await unsubscribe(org, subscriber);
+      assert.equal(response.statusCode, 200, response.body);
+
+      assert.equal((await deliveries(org.orgId)).length, 0);
     });
 
     it('makes a pass wait for an unsubscribe in flight, which then owes that subscriber nothing', async () => {
