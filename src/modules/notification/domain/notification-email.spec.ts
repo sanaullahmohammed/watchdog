@@ -120,6 +120,18 @@ describe('story 6.7: buildNotificationEmail', () => {
     assert.doesNotMatch(email.subject, /[\r\n]/);
     assert.equal(email.subject, '[Acme] Maintenance scheduled: a b c');
   });
+
+  it('shortens a name stored before the rule in the subject', () => {
+    const email = buildNotificationEmail({
+      ...base,
+      orgName: `Acme ${'x'.repeat(20_000)}`,
+      source: { sourceType: 'maintenance_started', ...window },
+    });
+    assert.match(
+      email.subject,
+      /^\[Acme x{114}…\] Maintenance started: DB upgrade$/,
+    );
+  });
 });
 
 describe('story 6.8: describeChange', () => {

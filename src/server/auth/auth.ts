@@ -3,6 +3,10 @@ import { APIError } from 'better-auth/api';
 import { organization } from 'better-auth/plugins';
 import { Pool } from 'pg';
 import authEnv from '../../config/auth-env';
+import {
+  isOrganizationName,
+  ORGANIZATION_NAME_MAX_LENGTH,
+} from '../../shared/domain/organization-name';
 import { isSlug, SLUG_MAX_LENGTH } from '../../shared/domain/slug';
 
 /**
@@ -16,6 +20,36 @@ function assertSlugInRule(slug: unknown): void {
       message: `Organization slug must be lowercase letters and digits in hyphen-separated runs, at most ${SLUG_MAX_LENGTH} characters`,
     });
   }
+}
+
+/** Refuses a name outside DOMAIN.md's rule, which the emails quote. */
+function assertNameInRule(name: unknown): void {
+  if (typeof name === 'string' && !isOrganizationName(name)) {
+    throw new APIError('BAD_REQUEST', {
+      code: 'INVALID_ORGANIZATION_NAME',
+      message: `Organization name must be 1 to ${ORGANIZATION_NAME_MAX_LENGTH} characters on one line, without control characters or "://"`,
+    });
+  }
+}
+
+/**
+ * Refuses a new slug: page links, feeds and emailed links already handed out
+ * would stop working (DOMAIN.md). Sending back the current one is not a change.
+ */
+async function assertSlugUnchanged(
+  slug: unknown,
+  organizationId: string,
+): Promise<void> {
+  if (slug === undefined) return;
+  const { rows } = await authPool.query<{ slug: string }>(
+    'select "slug" from "organization" where "id" = $1',
+    [organizationId],
+  );
+  if (rows[0]?.slug === slug) return;
+  throw new APIError('BAD_REQUEST', {
+    code: 'ORGANIZATION_SLUG_CANNOT_CHANGE',
+    message: "An organization's slug cannot change",
+  });
 }
 
 /**
@@ -92,9 +126,11 @@ export const auth = betterAuth({
       organizationHooks: {
         beforeCreateOrganization: async ({ organization }) => {
           assertSlugInRule(organization.slug);
+          assertNameInRule(organization.name);
         },
-        beforeUpdateOrganization: async ({ organization }) => {
-          assertSlugInRule(organization.slug);
+        beforeUpdateOrganization: async ({ organization, member }) => {
+          assertNameInRule(organization.name);
+          await assertSlugUnchanged(organization.slug, member.organizationId);
         },
       },
     }),

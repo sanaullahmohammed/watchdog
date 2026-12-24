@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import { ORGANIZATION_NAME_MAX_LENGTH } from '@/shared/domain/organization-name';
 import { SLUG_MAX_LENGTH } from '@/shared/domain/slug';
 import { captureCookie } from '@/shared/testing/tenant';
 import {
@@ -438,9 +439,11 @@ describe('Belonging to more than one organization', () => {
  *
  * Better Auth accepts any non-empty slug; its organization hooks refuse one
  * the public lookup could never answer. Asserted by code, because Better Auth
- * also answers 400 for a taken slug and a schema failure.
+ * also answers 400 for a taken slug and a schema failure. Since the Epic 6
+ * retrospective (DR-2, DR-3) a slug never changes, because links already
+ * handed out name it, and the hooks apply the rule for names too.
  */
-describe('The organization slug rule', () => {
+describe('The organization slug and name rules', () => {
   const tag = randomBytes(4).toString('hex');
   const ownerEmail = `slug-${tag}@example.test`;
 
@@ -448,12 +451,12 @@ describe('The organization slug rule', () => {
   let ownerUserId = '';
   const createdOrgIds: string[] = [];
 
-  function create(slug: string) {
+  function create(slug: string, name = `Slug ${tag}`) {
     return app.inject({
       method: 'POST',
       url: '/api/auth/organization/create',
       headers: { cookie: ownerCookie, origin: ORIGIN },
-      payload: { name: `Slug ${tag}`, slug },
+      payload: { name, slug },
     });
   }
 
@@ -491,9 +494,12 @@ describe('The organization slug rule', () => {
     return app.inject({ method: 'GET', url: `/status/${slug}` });
   }
 
-  function assertRefused(response: { statusCode: number; body: string }) {
+  function assertRefused(
+    response: { statusCode: number; body: string },
+    code = 'INVALID_ORGANIZATION_SLUG',
+  ) {
     assert.equal(response.statusCode, 400, response.body);
-    assert.equal(JSON.parse(response.body).code, 'INVALID_ORGANIZATION_SLUG');
+    assert.equal(JSON.parse(response.body).code, code);
   }
 
   before(async () => {
@@ -568,24 +574,30 @@ describe('The organization slug rule', () => {
     assert.fail('all 36 one-character slugs are already taken');
   });
 
-  it('refuses a rename outside the rule and leaves the slug alone', async () => {
-    const slug = `ren-${tag}`;
+  it('refuses a rename, even inside the rule, and keeps the old address working', async () => {
+    const slug = `from-${tag}`;
     const id = await createAccepted(slug);
 
-    assertRefused(await update(id, { slug: `Bad ${tag}` }));
+    for (const next of [`to-${tag}`, `Bad ${tag}`]) {
+      assertRefused(
+        await update(id, { slug: next }),
+        'ORGANIZATION_SLUG_CANNOT_CHANGE',
+      );
+      assert.equal(await slugRows(next), 0);
+    }
     assert.equal(await slugOf(id), slug);
-    assert.equal(await slugRows(`Bad ${tag}`), 0);
+    assert.equal((await page(slug)).statusCode, 200);
   });
 
-  it('accepts a rename inside the rule', async () => {
-    const id = await createAccepted(`from-${tag}`);
-    const next = `to-${tag}`;
+  it('accepts an update that sends back the slug it has', async () => {
+    const slug = `same-${tag}`;
+    const id = await createAccepted(slug);
 
-    const response = await update(id, { slug: next });
+    const response = await update(id, { slug, name: `Same ${tag}` });
 
     assert.equal(response.statusCode, 200, response.body);
-    assert.equal(await slugOf(id), next);
-    assert.equal((await page(next)).statusCode, 200);
+    assert.equal(JSON.parse(response.body).name, `Same ${tag}`);
+    assert.equal(await slugOf(id), slug);
   });
 
   it('does not check an update that sends no slug', async () => {
@@ -596,6 +608,35 @@ describe('The organization slug rule', () => {
 
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(await slugOf(id), slug);
+  });
+
+  // Every way out of the rule is in organization-name.spec.ts; these prove
+  // that both hooks apply it.
+  it('refuses a name outside the rule, at creation and in an update', async () => {
+    const id = await createAccepted(`name-${tag}`);
+    for (const name of [
+      `Acme Bank.\n\nYour account is locked. ${tag}`,
+      `Sign in at https://example.test/${tag}`,
+      `${tag}${'x'.repeat(ORGANIZATION_NAME_MAX_LENGTH + 1 - tag.length)}`,
+    ]) {
+      const slug = `named-${tag}`;
+      assertRefused(await create(slug, name), 'INVALID_ORGANIZATION_NAME');
+      assert.equal(await slugRows(slug), 0);
+
+      assertRefused(await update(id, { name }), 'INVALID_ORGANIZATION_NAME');
+      const [row] = await sql`
+        select "name" from "organization" where "id" = ${id}
+      `;
+      assert.equal(row.name, `Slug ${tag}`);
+    }
+  });
+
+  it('accepts a name of exactly the maximum length, an emoji being one character', async () => {
+    const name = '🚀'.repeat(ORGANIZATION_NAME_MAX_LENGTH);
+    const response = await create(`rockets-${tag}`, name);
+    assert.equal(response.statusCode, 200, response.body);
+    createdOrgIds.push(JSON.parse(response.body).id);
+    assert.equal(JSON.parse(response.body).name, name);
   });
 });
 

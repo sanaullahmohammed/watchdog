@@ -1233,6 +1233,8 @@ So that every organization I create has a public page that answers.
 **When** it is attempted
 **Then** it is refused
 
+*Amended after the Epic 6 retrospective (owner, 2026-12-24):* an update that changes a slug is refused even when the new one is inside the rule, because links already handed out name the old one.
+
 **Given** the rule
 **When** creation and lookup apply it
 **Then** both call the one function in `src/shared/domain/slug.ts`

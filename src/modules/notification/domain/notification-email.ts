@@ -1,4 +1,5 @@
 import type { EmailMessage } from '@/modules/notification/domain/email-sender.port';
+import { fitOrganizationName } from '@/shared/domain/organization-name';
 
 /** What a delivery is about, read from the current rows when it is claimed. */
 export type NotificationSource =
@@ -113,7 +114,7 @@ export function buildNotificationEmail(
   input: NotificationEmailInput,
 ): EmailMessage {
   const { title, lines } = describeChange(input.source);
-  const subject = `[${input.orgName}] ${title}`;
+  const subject = `[${fitOrganizationName(input.orgName)}] ${title}`;
 
   return {
     to: input.to,
