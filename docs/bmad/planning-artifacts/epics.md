@@ -233,7 +233,9 @@ Binding on step 3. Each was settled deliberately; none is a default.
 8. **Per-story definition of done.** `pnpm run check`, `pnpm run test`, `pnpm run test:integration`, `pnpm run test:e2e` and `pnpm run auth:schema:check` all pass, and `pnpm run test` passes again with `.env` moved aside, because CI's unit job has none; any emitted event exists in the DOMAIN catalog; REST and GraphQL parity for the slice. *Amended after the Epic 9 retrospective (P1):* the no-`.env` run and `test:e2e` match what CI runs.
 9. **Shared test helpers.** A story's tests build fixtures, capture events and send GraphQL through `src/shared/testing/` (`fixtures.ts`, `events.ts`, `graphql.ts`, `tenant.ts`). A helper a story needs that is not there yet goes there, not into the test file. Epics 3 and 9 each ended with the same helpers copied across a dozen suites (Epic 9 retrospective, AV-2).
 10. **A deferral states its premise.** A deferral that rests on a bound states the arithmetic behind it: the figure, what it multiplies and the worst case it covers. A deferral or a triage rejection that relies on a later story names that story in `deferred-work.md`, so the later story's spec checks it. Epic 5 deferred a stall as "at most 60 s", which held for one slow check and not for a queue of them (481 s observed), and rejected an archived-service race because "5.10 and 5.15 consumers read the service themselves", which 5.15 did not (Epic 5 retrospective, P3, DR-1, DR-2).
-11. **A fix's test is mutation-checked.** The test is shown to fail with the fix reverted, and the spec's Implementation Notes record that it did. Stories 5.14, 5.15 and 5.16 each put the old behaviour back and saw the new test fail; the definition of done did not ask for it (Epic 5 retrospective, P2).
+11. **A fix's test is mutation-checked.** The test is shown to fail with the fix reverted, and the spec's Implementation Notes record that it did. Stories 5.14, 5.15 and 5.16 each put the old behaviour back and saw the new test fail; the definition of done did not ask for it (Epic 5 retrospective, P2). *Amended after the Epic 6 retrospective (VG-1):* the same holds for each promise in a story's acceptance criteria, and the notes name the break its test catches.
+12. **A document that allows a harm does not dismiss it.** When a review finds something that hurts a user, and the only reason to reject it is that DOMAIN or ARCHITECTURE allows it, the finding goes to the owner (Epic 6 retrospective, P1).
+13. **A limit is attacked before it is approved.** Before the owner is asked for a limit on a public surface, the most expensive request it still allows is measured: database work, processor time and memory (Epic 6 retrospective, P3).
 
 ## Epic 1: Tenanted access
 
@@ -2621,7 +2623,7 @@ Those decisions were recorded in DOMAIN and ARCHITECTURE before these stories we
 - **Delivery comes from durable history, not from events.** A per-organization cursor reads `incident_updates.sequence` and maintenance timestamps, and re-reads 5 minutes behind itself. A ledger row is owed per subscriber and change. A dispatch step leases rows, sends outside any transaction, and retries 60 s, doubling to 1 h, for at most 8 attempts.
 - **Plain text everywhere.** Emails are plain text over SMTP (`nodemailer`, Mailpit in Compose). Confirm and unsubscribe links act on GET and answer in plain text, and unsubscribe also takes RFC 8058's one-click POST.
 - **The unsubscribe link is signed, not stored.** It carries the subscriber id and an HMAC keyed by `NOTIFICATION_LINK_SECRET`, so the worker can build it for every email (decision D17, taken while these stories were reviewed).
-- **The anonymous form is bounded.** It allows 5 subscriptions per hour per client IP and one confirmation email per address every 10 minutes, and gives the same 202 whatever the address's state.
+- **The anonymous form is bounded.** It allows 5 subscriptions per hour per client IP and one confirmation email per address every 10 minutes, and gives the same 202 whatever the address's state. *Amended after the stories (owner, 2026-12-23):* each organization also takes at most 200 subscribe requests an hour (#163, ARCHITECTURE 5.6).
 - **Atom only**, with the latest 50 entries.
 - **One rule for what is public**, moved into `src/shared`, so the page, the feed and the emails cannot drift apart.
 
@@ -2869,6 +2871,8 @@ So that every confirmed subscriber is owed each public change exactly once, what
 **When** both run
 **Then** no `pending` delivery is left for them: the pass holds the subscriber row `for share` from its `confirmed` check to its insert, and the unsubscribe takes the row for update, which a concurrency test proves
 
+*Amended during implementation:* the unsubscribe takes the row `for no key update`, not `for update`, as story 6.4 had built it (spec 6.6).
+
 **Given** the overlap
 **When** the cursor's overlap read is removed
 **Then** the out-of-order test fails, and the spec records that it did (Constraint 11)
@@ -2895,6 +2899,8 @@ So that a subscriber receives each notification at least once, and a failing ser
 **And** the email has `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers, carrying the subscriber's signed unsubscribe link built by story 6.4's `unsubscribe-link.ts`, and the same link in its body
 **And** `notification.email_sent` is emitted
 
+*Amended during implementation:* the claim uses `for no key update skip locked`. *Amended after the Epic 6 retrospective (owner, 2026-12-24):* it takes the delivery due first, and of those due at the same moment the one with the lowest `sequence` (#169, ARCHITECTURE 5.6).
+
 **Given** a transient failure
 **When** it is retried
 **Then** the waits are 60 s doubling to at most 3,600 s, and after `NOTIFICATION_MAX_ATTEMPTS` the delivery is `abandoned` and `notification.email_failed` is emitted
@@ -2910,6 +2916,8 @@ So that a subscriber receives each notification at least once, and a failing ser
 **Given** a `pending` delivery whose maintenance window has been deleted, or whose subscriber is no longer `confirmed`
 **When** the pass reaches it
 **Then** it is dropped, not sent
+
+*Amended after the stories (owner, 2026-12-23):* a claim also drops a delivery whose incident or window the public page would now leave off (#162, ARCHITECTURE 5.6).
 
 ### Story 6.8: Follow a status page as an Atom feed
 
@@ -2928,6 +2936,8 @@ So that my feed reader shows each public change in order.
 **When** `GET /status/:orgSlug/feed.atom` is requested
 **Then** it answers `application/atom+xml` with a valid Atom document (`feed` with `id`, `title` and `updated`, and each `entry` with a stable `tag:` id, `title`, `updated` and `content`), holding the latest 50 changes, newest first, ties settled by id
 
+*Amended during implementation (owner, 2026-10-22):* the feed reads at most 1,000 changes, so it can hold fewer than 50 when many of them are hidden (ARCHITECTURE 5.6).
+
 **Given** a window that was created, started and completed
 **When** the feed is built
 **Then** it holds three entries for it, one for each, ordered by when each happened
@@ -2935,6 +2945,8 @@ So that my feed reader shows each public change in order.
 **Given** more than 50 notifiable changes
 **When** the feed is built
 **Then** it holds only the newest 50
+
+*Amended during implementation (owner, 2026-10-22):* it holds fewer when fewer than 50 of the newest 1,000 changes are public (ARCHITECTURE 5.6).
 
 **Given** a draft-era entry, an incident or window naming only services the page omits, or any text with XML special characters
 **When** the feed is built
@@ -2961,6 +2973,8 @@ So that the ledger and the anonymous form cannot grow without bound.
 **Given** deliveries `sent`, `failed` or `abandoned` whose `created_at` is older than `NOTIFICATION_RETENTION_DAYS`
 **When** the pass prunes
 **Then** they are deleted, and `pending` deliveries and newer ones are not
+
+*Amended during implementation:* a final delivery also stays for as long as the cursor can still read its change again, because without its row the change would be owed a second time (spec 6.9, ARCHITECTURE 5.6).
 
 **Given** a subscriber `unsubscribed` whose `updated_at`, set when they unsubscribed, is older than the same period
 **When** the pass prunes

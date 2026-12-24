@@ -482,7 +482,7 @@ One email owed to one subscriber about one public change. Decided 2026-10-06 (DE
 | `status` | `text` | CHECK: `pending`, `sent`, `failed`, `abandoned` |
 | `attempts` | `integer` | Not null, default `0` |
 | `next_attempt_at` | `timestamptz` | When a `pending` delivery may next be tried |
-| `sequence` | `bigint` | Generated always as identity, in the order the changes were recorded. Of deliveries due at the same moment, the lowest goes first |
+| `sequence` | `bigint` | Generated always as identity. A pass numbers its rows in the order the changes were recorded. Of deliveries due at the same moment, the lowest goes first |
 | `last_error` | `text null` | Truncated SMTP or transport diagnostic. Never contains the address |
 | `created_at` | `timestamptz` | Required |
 | `sent_at` | `timestamptz null` | Set when the SMTP server accepts the message |
