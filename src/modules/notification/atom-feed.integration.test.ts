@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import { XMLParser } from 'fast-xml-parser';
 import type { FastifyInstance } from 'fastify';
@@ -41,6 +41,10 @@ import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
  *   from one snapshot";
  * - no `publishable`: "leaves out what the page leaves out" (hidden and
  *   archived services, in the same test).
+ *
+ * And from the Epic 6 retrospective (VG-1):
+ * - `source_id` dropped from the last `order by`: "settles changes of one
+ *   moment by id, newest id first".
  */
 
 const HOUR = 60 * 60 * 1000;
@@ -289,6 +293,53 @@ describe('story 6.8: the Atom feed', () => {
     assert.deepEqual(
       times,
       [...times].sort((a, b) => b - a),
+    );
+  });
+
+  it('settles changes of one moment by id, newest id first', async () => {
+    const org = await newOrg();
+    const incidentId = await declareIncident(app, org.cookie);
+    // Windows and entries take turns in id order, so no order by kind can
+    // pass for the order by id.
+    const ids = Array.from({ length: 10 }, () => randomUUID()).sort();
+    const changes = ids.map((id, i) => ({ id, isWindow: i % 2 === 0 }));
+    await withTenantTransaction(org.orgId, async ({ sql: tx }) => {
+      const [{ at }] = await tx<{ at: string }[]>`
+        select (now() - interval '1 hour')::text as at
+      `;
+      for (const { id, isWindow } of changes) {
+        if (isWindow) {
+          await tx`
+            insert into maintenance (
+              id, org_id, title, scheduled_start_at, scheduled_end_at,
+              created_at
+            ) values (
+              ${id}, ${org.orgId}, 'Tied window', now() + interval '1 hour',
+              now() + interval '2 hours', ${at}::text::timestamptz
+            )
+          `;
+        } else {
+          await tx`
+            insert into incident_updates (
+              id, org_id, incident_id, status, message, created_at
+            ) values (
+              ${id}, ${org.orgId}, ${incidentId}, 'investigating', 'tied',
+              ${at}::text::timestamptz
+            )
+          `;
+        }
+      }
+    });
+
+    const { entries } = await read(org);
+    // The declaration is newer than the ten.
+    assert.deepEqual(
+      entries.map(idTail).slice(1),
+      changes
+        .toReversed()
+        .map(({ id, isWindow }) =>
+          isWindow ? `maintenance/${id}/scheduled` : `incident-update/${id}`,
+        ),
     );
   });
 

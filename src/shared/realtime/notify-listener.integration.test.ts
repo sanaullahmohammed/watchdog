@@ -42,6 +42,8 @@ const REPO_ROOT = join(__dirname, '..', '..', '..');
 const tag = `lsn-${randomBytes(4).toString('hex')}`;
 const LISTENER_NAME = `watchdog-listener:${process.pid}`;
 const WAIT_MS = 15_000;
+/** A started process loads all its source first, slow on a busy machine. */
+const START_WAIT_MS = 60_000;
 const directory = mkdtempSync(join(tmpdir(), 'watchdog-listener-'));
 
 let app: FastifyInstance;
@@ -80,8 +82,9 @@ async function backendsNamed(name: string): Promise<number[]> {
 async function waitFor<T>(
   what: string,
   probe: () => Promise<T | null | false> | T | null | false,
+  timeoutMs = WAIT_MS,
 ): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await probe();
     if (value !== null && value !== false) return value;
@@ -89,6 +92,19 @@ async function waitFor<T>(
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+/** Waits for a started process to print `line`; fails at once if it exits. */
+const waitForLine = (child: ChildProcess, output: () => string, line: string) =>
+  waitFor(
+    `"${line}"`,
+    () => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`the process exited early:\n${output()}`);
+      }
+      return output().includes(line);
+    },
+    START_WAIT_MS,
+  );
 
 /** Resolves on the first signal of `kind` the channel delivers for `orgId`. */
 function nextSignal(
@@ -325,9 +341,7 @@ describe('Story 4.4: listen in the api and fan out per organization', () => {
     const worker = spawnScopedWorker([orgCId], env);
     children.push(worker);
 
-    await waitFor('the worker to be ready', () =>
-      worker.output().includes('Worker is ready'),
-    );
+    await waitForLine(worker.child, worker.output, 'Worker is ready');
     assert.ok(worker.child.pid, 'the worker has a pid');
 
     assert.deepEqual(
@@ -375,9 +389,7 @@ describe('Story 4.4: listen in the api and fan out per organization', () => {
       api.on('close', resolve),
     );
 
-    await waitFor('the api to be ready', () =>
-      output.includes('Server is ready'),
-    );
+    await waitForLine(api, () => output, 'Server is ready');
     const name = `watchdog-listener:${api.pid}`;
     assert.equal((await backendsNamed(name)).length, 1, output);
 

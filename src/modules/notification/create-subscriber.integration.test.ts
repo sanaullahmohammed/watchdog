@@ -18,6 +18,7 @@ import { capturing } from '@/shared/testing/events';
 import { captureLogs } from '@/shared/testing/logs';
 import { messagesTo, uniqueRecipient } from '@/shared/testing/mailpit';
 import { signUpWithOrg } from '@/shared/testing/tenant';
+import { watchTransactions } from '@/shared/testing/transactions';
 
 /**
  * Story 6.3: subscribe to an organization's status page. The sender is the
@@ -297,6 +298,42 @@ describe('Story 6.3: subscribe to an organization s status page', () => {
         status,
       );
     }
+  });
+
+  it('announces a new subscriber only after the commit', async () => {
+    const watch = await watchTransactions(orgId);
+    try {
+      const seen: { subscriberId: string; inside: boolean }[] = [];
+      app.eventBus.on(subscriberCreatedEvent.type, (event) => {
+        const { payload } = event as { payload: { subscriberId: string } };
+        seen.push({
+          subscriberId: payload.subscriberId,
+          inside: watch.anyOpen(),
+        });
+      });
+      const email = uniqueRecipient('after-commit');
+      assert.equal((await subscribe(email)).statusCode, 202);
+
+      const row = await rowFor(email);
+      assert.deepEqual(
+        seen.filter((entry) => entry.subscriberId === row.id),
+        [{ subscriberId: row.id, inside: false }],
+      );
+      await mailTo(email, 1);
+    } finally {
+      watch.restore();
+    }
+  });
+
+  it('sends no second confirmation a minute before the resend window ends', async () => {
+    const email = uniqueRecipient('late-in-window');
+    await seed(email, 'pending', env.subscribe.confirmationResendSeconds - 60);
+    const before = await rowFor(email);
+
+    assert.equal((await subscribe(email)).statusCode, 202);
+
+    assert.deepEqual(await rowFor(email), before);
+    assert.equal((await mailTo(email)).length, 0);
   });
 
   it('answers every state with the same status, headers and body', async () => {

@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import { env } from '@/config';
+import { pruneNotificationsCommand } from '@/modules/notification/commands/prune-notifications/prune-notifications.handler';
 import { queueEmailNotificationCommand } from '@/modules/notification/commands/queue-email-notifications/queue-email-notifications.handler';
 import {
   type SendQueuedEmailCommandResult,
@@ -32,6 +34,7 @@ import {
 import { holdTransaction, waitUntilBlockedBy } from '@/shared/testing/locks';
 import { messagesTo, uniqueRecipient } from '@/shared/testing/mailpit';
 import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
+import { watchTransactions } from '@/shared/testing/transactions';
 import { runNotificationPass } from '@/worker';
 
 /**
@@ -75,6 +78,17 @@ import { runNotificationPass } from '@/worker';
  *   and services in one statement";
  * - the check moved below the attempt limit: "drops, not abandons, a hidden
  *   delivery already at the attempt limit".
+ *
+ * And from the Epic 6 retrospective (VG-1):
+ * - the lease's `delay(attempts)` made `delay(1)`: "leases a second attempt
+ *   for twice as long as the first";
+ * - the send wrapped in a transaction: "sends with no transaction open";
+ * - the unscoped pass visiting no organization: "visits every organization
+ *   when a pass names none";
+ * - a dropped, refused or abandoned email ending its organization's turn:
+ *   "goes on to the next email after a dropped, a refused and an abandoned one";
+ * - `for share` on `confirmedAddress`: "claims while another transaction holds
+ *   the subscriber".
  */
 
 const tag = `snd-${randomBytes(4).toString('hex')}`;
@@ -849,6 +863,139 @@ describe('story 6.7: send owed emails, with retries', () => {
     assert.ok(seen);
     assert.equal(seen.attempts, 1);
     assert.ok(seen.wait > 28 && seen.wait <= 62, `lease ${seen.wait}`);
+  });
+
+  it('leases a second attempt for twice as long as the first', async () => {
+    const { org } = await oneOwed();
+    await setDelivery(org.orgId, 'attempts', 1);
+    let lease: number | undefined;
+    stubSend(async () => {
+      lease = (await deliveries(org.orgId))[0].wait;
+      return { outcome: 'accepted' };
+    });
+
+    assert.deepEqual(await send(org.orgId), { outcome: 'sent' });
+
+    assert.ok(lease && lease > 88 && lease <= 122, `lease ${lease}`);
+  });
+
+  it('sends with no transaction open', async () => {
+    const { org } = await oneOwed();
+    const watch = await watchTransactions(org.orgId);
+    try {
+      const inside: boolean[] = [];
+      stubSend(async () => {
+        inside.push(watch.anyOpen());
+        return { outcome: 'accepted' };
+      });
+
+      assert.deepEqual(await send(org.orgId), { outcome: 'sent' });
+
+      assert.deepEqual(inside, [false]);
+    } finally {
+      watch.restore();
+    }
+  });
+
+  it('claims while another transaction holds the subscriber', async () => {
+    const { org, subscriberId } = await oneOwed();
+    stubSend(async () => ({ outcome: 'accepted' }));
+    // The lock an unsubscribe takes first.
+    const held = await holdTransaction(org.orgId, async (tx) => {
+      await tx`
+        select id from subscribers where id = ${subscriberId}
+        for no key update
+      `;
+    });
+    const timeout = new AbortController();
+    let sending: ReturnType<typeof send> | undefined;
+    try {
+      sending = send(org.orgId);
+      const result = await Promise.race([
+        sending,
+        sleep(5_000, 'blocked', { signal: timeout.signal }),
+      ]);
+      assert.deepEqual(result, { outcome: 'sent' });
+    } finally {
+      timeout.abort();
+      await held.commit();
+      await sending?.catch(() => undefined);
+    }
+  });
+
+  it('goes on to the next email after a dropped, a refused and an abandoned one', async () => {
+    const org = await newOrg();
+    const recipients = [0, 1, 2, 3].map(() => uniqueRecipient('snd'));
+    const [, refused, , good] = recipients;
+    const ids: string[] = [];
+    for (const address of recipients) {
+      ids.push(await subscribe(org.orgId, address));
+    }
+    await scheduleMaintenance(app, org.cookie);
+    await queue(org.orgId);
+    // Claimed in this order. The first is dropped, because its subscriber is
+    // no longer confirmed; the third is already at the attempt limit.
+    await withTenantTransaction(org.orgId, async ({ sql: tx }) => {
+      for (const [i, id] of ids.entries()) {
+        await tx`
+          update notification_deliveries
+          set next_attempt_at = now() - make_interval(mins => ${ids.length - i}),
+              attempts = ${i === 2 ? env.notification.maxAttempts : 0}
+          where subscriber_id = ${id}
+        `;
+      }
+      await tx`update subscribers set status = 'pending' where id = ${ids[0]}`;
+    });
+    const tried: string[] = [];
+    stubSend(async (message) => {
+      tried.push(message.to);
+      return message.to === refused
+        ? { outcome: 'permanent', diagnostic: 'SMTP 550' }
+        : { outcome: 'accepted' };
+    });
+
+    await runNotificationPass(app, logger, {
+      orgIds: [org.orgId],
+      dispatchBudgetMs: 600_000,
+    });
+
+    assert.deepEqual(tried, [refused, good]);
+    assert.deepEqual(
+      logged.find((line) => line.msg === 'notification emails dispatched')?.obj,
+      { sent: 1, failed: 1, abandoned: 1, dropped: 1 },
+    );
+  });
+
+  it('visits every organization when a pass names none', async () => {
+    const orgs = [await newOrg(), await newOrg()];
+    const executed: string[] = [];
+    // Records and nothing else: the pass is unscoped, so no real command may
+    // run on the other files' organizations.
+    const answers: Record<string, object> = {
+      [queueEmailNotificationCommand.type]: { queued: 0 },
+      [pruneNotificationsCommand.type]: {
+        deliveries: 0,
+        unsubscribed: 0,
+        neverConfirmed: 0,
+      },
+      [sendQueuedEmailCommand.type]: { outcome: 'none' },
+    };
+    const recording = {
+      commandBus: {
+        async execute(command: { type: string; payload: { orgId: string } }) {
+          executed.push(`${command.type} ${command.payload.orgId}`);
+          return answers[command.type];
+        },
+      },
+    } as unknown as FastifyInstance;
+
+    await runNotificationPass(recording, logger);
+
+    for (const { orgId } of orgs) {
+      for (const type of Object.keys(answers)) {
+        assert.ok(executed.includes(`${type} ${orgId}`), `${type} ${orgId}`);
+      }
+    }
   });
 
   it('claims nothing more once aborted, and records the send in flight first', async () => {

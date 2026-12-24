@@ -31,7 +31,7 @@ import {
 } from '@/shared/testing/worker-process';
 import { dispatchBudgetMs } from '@/worker-dispatch-budget';
 import { createWorkerHealth, type WorkerHealthRecord } from '@/worker-health';
-import { runMonitorPass, startLoop } from './worker';
+import { runMonitorPass, runNotificationPass, startLoop } from './worker';
 
 /**
  * Story 5.9: the worker runs checks on its own loop. The real worker runs in a
@@ -777,20 +777,24 @@ describe('Story 5.9: checks run on the worker loop', () => {
     // Last in the file: it closes the pool, so this file's rows go first.
     await deleteOrgs();
     await closeDbConnection();
-    capturedLogs.length = 0;
     const stubApp = {
       get commandBus(): never {
         throw new Error('discovery failure must not reach the command bus');
       },
     } as unknown as Parameters<typeof runMonitorPass>[0];
-    await assert.rejects(
-      runMonitorPass(stubApp, capturingLogger),
-      /tenant discovery failed/,
-    );
-    assert.ok(
-      capturedLogs.some(
-        (entry) => entry.msg === 'tenant discovery failed; skipping this pass',
-      ),
-    );
+    for (const pass of [runMonitorPass, runNotificationPass]) {
+      capturedLogs.length = 0;
+      await assert.rejects(
+        pass(stubApp, capturingLogger),
+        /tenant discovery failed/,
+      );
+      assert.ok(
+        capturedLogs.some(
+          (entry) =>
+            entry.msg === 'tenant discovery failed; skipping this pass',
+        ),
+        pass.name,
+      );
+    }
   });
 });
