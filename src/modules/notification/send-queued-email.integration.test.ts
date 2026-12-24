@@ -64,7 +64,11 @@ import { runNotificationPass } from '@/worker';
  * - `abandon`'s `coalesce` made a plain `'EUNRECORDED'`: "keeps a recorded
  *   last_error when it abandons at claim";
  * - a claim that comes later than a row is due: "claims a row that is only
- *   seconds overdue".
+ *   seconds overdue";
+ * - the claim's tie broken by `id`: "sends six quick updates of one incident in
+ *   the order they were posted";
+ * - the claim ordered by `sequence` alone: "sends a row due earlier before one
+ *   with a lower number".
  *
  * And from Epic 6 close-out PR 7, on the second public check at claim:
  * - removing it: "drops a delivery about a window or incident edited to name
@@ -437,7 +441,7 @@ describe('story 6.7: send owed emails, with retries', () => {
       await tx`
         select id from notification_deliveries
         where status = 'pending'
-        order by next_attempt_at, id
+        order by next_attempt_at, sequence
         limit 1
         for update
       `;
@@ -457,6 +461,69 @@ describe('story 6.7: send owed emails, with retries', () => {
     }
     const rows = await deliveries(org.orgId);
     assert.deepEqual(rows.map((r) => r.status).sort(), ['pending', 'sent']);
+  });
+
+  it('sends six quick updates of one incident in the order they were posted', async () => {
+    const org = await newOrg();
+    await subscribe(org.orgId, uniqueRecipient('snd'));
+    const steps = [1, 2, 3, 4, 5, 6].map((n) => `${tag} step ${n}`);
+    const incidentId = await declareIncident(app, org.cookie, {
+      message: steps[0],
+    });
+    for (const message of steps.slice(1)) {
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/v1/incidents/${incidentId}/updates`,
+        headers: { cookie: org.cookie, origin: TEST_ORIGIN },
+        payload: { message },
+      });
+      assert.equal(response.statusCode, 201, response.body);
+    }
+    const arrived: (string | undefined)[] = [];
+    stubSend(async (message) => {
+      arrived.push(steps.find((step) => message.text.includes(step)));
+      return { outcome: 'accepted' };
+    });
+
+    await runNotificationPass(app, logger, {
+      orgIds: [org.orgId],
+      dispatchBudgetMs: 600_000,
+    });
+
+    assert.deepEqual(arrived, steps);
+  });
+
+  it('sends a row due earlier before one with a lower number', async () => {
+    const org = await newOrg();
+    await subscribe(org.orgId, uniqueRecipient('snd'));
+    const titles = [1, 2, 3].map((n) => `${tag} due ${n}`);
+    for (const title of titles) {
+      await scheduleMaintenance(app, org.cookie, { title });
+      // A pass for each, so the numbers follow the titles.
+      await queue(org.orgId);
+    }
+    // The last one due first, and the other two at one moment: three passes
+    // may stamp their rows out of order when the clock steps back.
+    await withTenantTransaction(
+      org.orgId,
+      ({ sql: tx }) => tx`
+        update notification_deliveries
+        set next_attempt_at = now() - case
+          when sequence = (select max(sequence) from notification_deliveries)
+            then interval '2 minutes'
+          else interval '1 minute'
+        end
+      `,
+    );
+    const arrived: (string | undefined)[] = [];
+    stubSend(async (message) => {
+      arrived.push(titles.find((title) => message.subject.includes(title)));
+      return { outcome: 'accepted' };
+    });
+
+    await sendAll(org.orgId);
+
+    assert.deepEqual(arrived, [titles[2], titles[0], titles[1]]);
   });
 
   it('claims a leased row again once its lease is past', async () => {

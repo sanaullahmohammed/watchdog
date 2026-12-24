@@ -31,9 +31,9 @@ import { runNotificationPass } from '@/worker';
  * Story 6.6: work out who is owed each public change.
  *
  * Each test has an organization of its own, and every pass is scoped to it
- * with `{ orgIds }`. Subscribers are confirmed a day or more either side of
- * the changes (`insertConfirmedSubscriber`), so whether one is owed never
- * depends on the clock, which steps back on some machines.
+ * with `{ orgIds }`. Subscribers are confirmed five minutes or more either
+ * side of the changes (`insertConfirmedSubscriber`), so whether one is owed
+ * never depends on the clock, which steps back on some machines.
  *
  * Sabotage this suite must catch (spec 6.6, AC 4):
  * - removing the overlap branch: "an entry that commits after a later one
@@ -42,6 +42,10 @@ import { runNotificationPass } from '@/worker';
  * - removing the dismissal clause: "never owes a draft-era entry or a
  *   dismissal";
  * - copying `publishable` into a module: `public-rule-copies.spec.ts`;
+ * - deliveries numbered in any other order (Epic 6 retrospective, DR-1): the
+ *   first three tests under "the order rows are numbered in";
+ * - the migration without the identity, the revoke or the index: the last test
+ *   there;
  * - a delivery due later than it is queued: "owes each confirmed subscriber a
  *   posted update, and announces each row by ids". The send suite cannot see
  *   it, because it makes every row due earlier.
@@ -111,6 +115,22 @@ const deliveries = (orgId: string) =>
       order by source_type, source_id, subscriber_id
     `,
   );
+
+/** `type:source` of each delivery, in the order a claim takes them. */
+const numbered = async (orgId: string) =>
+  (
+    await withTenantTransaction(
+      orgId,
+      ({ sql: tx }) => tx<{ source_type: string; source_id: string }[]>`
+        select source_type, source_id from notification_deliveries
+        order by sequence
+      `,
+    )
+  ).map((row) => `${row.source_type}:${row.source_id}`);
+
+/** Each change once for each of two subscribers, before the next change. */
+const forBoth = (changes: string[]) =>
+  changes.flatMap((change) => [change, change]);
 
 /** `subscriber:type:source` for each delivery, sorted, for exact comparison. */
 const owed = async (orgId: string) =>
@@ -838,6 +858,170 @@ describe('Story 6.6: work out who is owed each public change', () => {
       },
     );
     errors.length = 0;
+  });
+
+  describe('the order rows are numbered in', () => {
+    const twoSubscribers = async (orgId: string, confirmedAtOffset: string) => {
+      await insertConfirmedSubscriber(orgId, confirmedAtOffset);
+      await insertConfirmedSubscriber(orgId, confirmedAtOffset);
+    };
+
+    it('keeps incident entries in the order written when the clock stepped back between them', async () => {
+      const org = await newOrg();
+      await twoSubscribers(org.orgId, '-1 day');
+      const a = await declareIncident(app, org.cookie);
+      const b = await declareIncident(app, org.cookie);
+      for (const [incidentId, createdAtOffset] of [
+        [a, '-10 minutes'],
+        [b, '-20 minutes'],
+        [a, '-30 minutes'],
+      ]) {
+        await insertIncidentUpdate(org.orgId, {
+          incidentId,
+          status: 'investigating',
+          message: createdAtOffset,
+          createdAtOffset,
+        });
+      }
+
+      await pass(org.orgId);
+
+      const written = await withTenantTransaction(
+        org.orgId,
+        ({ sql: tx }) => tx<{ id: string }[]>`
+          select id from incident_updates order by sequence
+        `,
+      );
+      assert.equal(written.length, 5);
+      assert.deepEqual(
+        await numbered(org.orgId),
+        forBoth(written.map((entry) => `incident_update:${entry.id}`)),
+      );
+    });
+
+    it("numbers a window's changes scheduled, started, completed, whatever its times say", async () => {
+      const org = await newOrg();
+      await twoSubscribers(org.orgId, '-1 day');
+      const window = () =>
+        scheduleMaintenance(app, org.cookie, {
+          scheduledStartAt: new Date(Date.now() - 60_000).toISOString(),
+          scheduledEndAt: new Date(Date.now() + HOUR).toISOString(),
+        });
+      const equal = await window();
+      const reversed = await window();
+      await transitionDueMaintenance(app, org.orgId);
+      await maintenanceAction(org, equal, 'POST', '/complete');
+      await maintenanceAction(org, reversed, 'POST', '/complete');
+      await withTenantTransaction(org.orgId, async ({ sql: tx }) => {
+        await tx`
+          update maintenance
+          set created_at = now() - interval '1 minute',
+              started_at = now() - interval '1 minute',
+              completed_at = now() - interval '1 minute'
+          where id = ${equal}
+        `;
+        await tx`
+          update maintenance
+          set created_at = now() - interval '10 minutes',
+              started_at = now() - interval '20 minutes',
+              completed_at = now() - interval '30 minutes'
+          where id = ${reversed}
+        `;
+      });
+
+      await pass(org.orgId);
+
+      assert.deepEqual(
+        await numbered(org.orgId),
+        forBoth(
+          [reversed, equal].flatMap((id) => [
+            `maintenance_scheduled:${id}`,
+            `maintenance_started:${id}`,
+            `maintenance_completed:${id}`,
+          ]),
+        ),
+      );
+    });
+
+    it('numbers changes of several incidents and windows by time recorded', async () => {
+      const org = await newOrg();
+      // Confirmed after the declarations, so only what is placed below, five
+      // minutes or more apart, is owed.
+      await twoSubscribers(org.orgId, '5 minutes');
+      const a = await declareIncident(app, org.cookie);
+      const b = await declareIncident(app, org.cookie);
+      const entry = (incidentId: string, createdAtOffset: string) =>
+        insertIncidentUpdate(org.orgId, {
+          incidentId,
+          status: 'investigating',
+          message: createdAtOffset,
+          createdAtOffset,
+        });
+      await entry(a, '10 minutes');
+      await entry(b, '20 minutes');
+      await entry(a, '40 minutes');
+      await entry(b, '50 minutes');
+      // The scan returns windows by id, so the one with the lower id is later.
+      const [later, earlier] = [
+        await scheduleMaintenance(app, org.cookie),
+        await scheduleMaintenance(app, org.cookie),
+      ].sort();
+      await withTenantTransaction(org.orgId, async ({ sql: tx }) => {
+        await tx`
+          update maintenance
+          set created_at = now() + case
+            when id = ${earlier} then interval '30 minutes'
+            else interval '45 minutes'
+          end
+        `;
+      });
+
+      await pass(org.orgId);
+
+      const [, a1, a2] = await entriesOf(org.orgId, a);
+      const [, b1, b2] = await entriesOf(org.orgId, b);
+      assert.deepEqual(
+        await numbered(org.orgId),
+        forBoth([
+          `incident_update:${a1.id}`,
+          `incident_update:${b1.id}`,
+          `maintenance_scheduled:${earlier}`,
+          `incident_update:${a2.id}`,
+          `maintenance_scheduled:${later}`,
+          `incident_update:${b2.id}`,
+        ]),
+      );
+    });
+
+    it('has a generated identity, no privilege on it for the runtime role, and an index ending in it', async () => {
+      const [column] = await sql<
+        { identity_generation: string; is_nullable: string }[]
+      >`
+        select identity_generation, is_nullable
+        from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'notification_deliveries'
+          and column_name = 'sequence'
+      `;
+      assert.equal(column.identity_generation, 'ALWAYS');
+      assert.equal(column.is_nullable, 'NO');
+      const [priv] = await sql<{ usage: boolean; sel: boolean }[]>`
+        select
+          has_sequence_privilege('watchdog_app', pg_get_serial_sequence('notification_deliveries', 'sequence'), 'USAGE') as usage,
+          has_sequence_privilege('watchdog_app', pg_get_serial_sequence('notification_deliveries', 'sequence'), 'SELECT') as sel
+      `;
+      assert.equal(priv.usage, false);
+      assert.equal(priv.sel, false);
+      const [index] = await sql<{ indexdef: string }[]>`
+        select indexdef from pg_indexes
+        where schemaname = 'public'
+          and indexname = 'notification_deliveries_due_idx'
+      `;
+      assert.match(
+        index.indexdef,
+        /\(org_id, next_attempt_at, sequence\) WHERE \(status = 'pending'::text\)$/,
+      );
+    });
   });
 
   describe('unsubscribing', () => {

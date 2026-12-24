@@ -81,6 +81,11 @@ export default function deliveryRepository() {
      * `subscriberIds` who was confirmed before the source was recorded. The
      * caller has locked those subscribers. A pair already in the ledger is
      * left alone, so only the rows this call wrote come back.
+     *
+     * Rows are numbered in the order written, which `claimDue` follows: by
+     * time recorded, except that incident entries, and the changes of one
+     * window, keep the order of `sources`. The running maximum does that when
+     * the clock stepped back.
      */
     async insertPending(
       tx: TenantTransaction,
@@ -101,19 +106,24 @@ export default function deliveryRepository() {
         )
         select ${tx.orgId}, s.id, o.source_type, o.source_id, 'pending'
         from (
-          select
-            unnest(${sources.map((source) => source.sourceType)}::text[])
-              as source_type,
-            unnest(${sources.map((source) => source.sourceId)}::uuid[])
-              as source_id,
-            unnest(${sources.map((source) => source.recordedAt)}::text[]::timestamptz[])
-              as recorded_at
+          select u.*,
+                 max(u.recorded_at) over (
+                   partition by case
+                     when u.source_type <> 'incident_update' then u.source_id
+                   end
+                   order by u.ord
+                 ) as place
+          from unnest(
+            ${sources.map((source) => source.sourceType)}::text[],
+            ${sources.map((source) => source.sourceId)}::uuid[],
+            ${sources.map((source) => source.recordedAt)}::text[]::timestamptz[]
+          ) with ordinality as u (source_type, source_id, recorded_at, ord)
         ) o
         join subscribers s
           on s.id = any(${subscriberIds}::uuid[])
           and s.status = 'confirmed'
           and s.confirmed_at < o.recorded_at
-        order by o.recorded_at asc, o.source_id asc, s.id asc
+        order by o.place asc, o.ord asc, s.id asc
         on conflict (subscriber_id, source_type, source_id) do nothing
         returning id, subscriber_id, source_type, source_id
       `;
@@ -126,9 +136,10 @@ export default function deliveryRepository() {
     },
 
     /**
-     * The oldest due `pending` row, or undefined. `skip locked` hands a row
-     * another pass holds to no one, so of two concurrent claims each gets a
-     * different row. The lock lasts to the end of the transaction only.
+     * The oldest due `pending` row, or undefined: the one due first, then the
+     * lowest `sequence`. `skip locked` hands a row another pass holds to no
+     * one, so of two concurrent claims each gets a different row. The lock
+     * lasts to the end of the transaction only.
      */
     async claimDue(
       tx: TenantTransaction,
@@ -147,7 +158,7 @@ export default function deliveryRepository() {
         where org_id = ${tx.orgId}
           and status = 'pending'
           and next_attempt_at <= now()
-        order by next_attempt_at asc, id asc
+        order by next_attempt_at asc, sequence asc
         limit 1
         for no key update skip locked
       `;
