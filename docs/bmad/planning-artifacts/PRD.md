@@ -166,7 +166,7 @@ Shared database, `org_id` row-scoping, Postgres RLS with `FORCE`. Path-based pub
 
 ### FR23: AI NL Query
 
-- **Requirement:** Users can ask natural-language questions over status and uptime history.
+- **Requirement:** Users can ask natural-language questions over incident, maintenance and uptime history.
 - **Verification:** Tests assert structured query intent, scoped data access, and response shape. See `AI.md`.
 - **Phase:** 6
 

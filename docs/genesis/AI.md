@@ -12,9 +12,12 @@ This applies to every AI-assisted workflow:
 
 - Incident updates are drafted by AI, then reviewed and published by an authorized user.
 - Impact and affected-service suggestions are advisory only.
-- Postmortems are generated as drafts only.
+- Postmortems are generated as drafts. A person saves one with its incident, and it is not public.
 - Natural-language queries are read-only.
-- Weekly digests are generated for review and delivery through the notification channel.
+- Weekly digests are drafts for members to read. v1 sends them to no one.
+- AI does nothing for an organization until one of its members switches it on. It starts nothing by itself, except the Monday digest where that is switched on too.
+
+The last two were decided 2026-12-24 (owner), with the rest of Epic 7's rules (`docs/bmad/planning-artifacts/epic-7-open-decisions.md`).
 
 The AI layer is a product capability under the `ai` module. It must not own incident state, service state, monitoring results, notification delivery, or tenant resolution. Those remain owned by their respective domain modules.
 
@@ -22,7 +25,7 @@ For architecture, module topology, CQRS boundaries, and runtime shape, see `ARCH
 
 For entity definitions, domain events, incident lifecycle, uptime rollups, and RLS mechanics, see `DOMAIN.md`.
 
-For notification delivery details, see the notification section in the owning documentation.
+For how an AI call runs, what limits it and what a caller is told, see `ARCHITECTURE.md` section 5.7.
 
 ---
 
@@ -34,7 +37,7 @@ The v1 implementation adapter is Azure AI Foundry.
 
 ### 2.0 Azure AI Foundry Configuration
 
-Resolved 2026-09-21. The deployments are the ones on WatchDog's Foundry resource; what follows about the endpoint and the models comes from Microsoft Learn as of that date: [Endpoints for Foundry Models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/endpoints), [Foundry Models sold by Azure](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) and [Foundry reasoning models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-chat-reasoning).
+Resolved 2026-09-21. The deployments are the ones on WatchDog's Foundry resource; what follows about the endpoint and the models comes from Microsoft Learn as of that date: [Endpoints for Foundry Models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/endpoints), [Foundry Models sold by Azure](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) and [Foundry reasoning models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-chat-reasoning). Read again 2026-12-24: the model, the route, the key and the response formats are unchanged, and a retirement date is announced.
 
 | Item | Decision |
 | --- | --- |
@@ -43,6 +46,9 @@ Resolved 2026-09-21. The deployments are the ones on WatchDog's Foundry resource
 | API version | None. The adapter calls the `/openai/v1/` route, which is versioned implicitly and takes no `api-version` parameter. |
 | Endpoint | The resource endpoint from the portal's Keys and Endpoint page, `https://<resource>.services.ai.azure.com` (the `https://<resource>.openai.azure.com` form is accepted too), with `/openai/v1` appended by the adapter. The API is Chat Completions, which every deployment below supports; the Responses API answers `400 Model not supported` on a deployment that lacks it. |
 | Credential | An API key for the Foundry resource, read from `.env` and validated at startup like every other secret. Microsoft recommends Microsoft Entra ID for production, because a key grants full access to the resource and is rotated by hand. Moving to Entra ID later changes the adapter, not the port. |
+| Retirement | 2028-02-22, by Microsoft's [schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule). It names `DeepSeek-V4-Flash-0731` as the replacement, which was in preview on 2026-12-24. Azure may move a deployment to the replacement by itself. |
+| Price | Per million tokens on 2026-12-24: $0.19 in and $0.51 out for a Global deployment, $0.21 and $0.56 for a Data Zone one. Reasoning is billed as output. The replacement costs $0.44 and $1.32. The limits in `ARCHITECTURE.md` section 5.7 bound the bill. An Azure budget does not: it only sends an alert. Foundry's own cost controls can also block requests, but they are in preview, and WatchDog does not rely on them ([Microsoft's overview](https://learn.microsoft.com/en-us/azure/foundry/concepts/manage-costs)). |
+| Where texts are processed | A Global deployment may process them in any country where Microsoft runs the model. A Data Zone deployment keeps them within the United States or the European Union. |
 
 Configuration arrives in `src/config/env.ts` and `.env.example` with Epic 7's first story, not before: configuration is read only through `src/config`, and a variable nothing reads would document a feature that does not exist.
 
@@ -52,7 +58,7 @@ Configuration arrives in `src/config/env.ts` and `.env.example` with Epic 7's fi
 | `AZURE_AI_FOUNDRY_API_KEY` | The key. A secret: never logged, and covered by the redaction rules in 4.4 |
 | `AZURE_AI_FOUNDRY_DEPLOYMENT` | The deployment every purpose uses. Defaults to `DeepSeek-V4-Flash` |
 
-All three are optional. Without an endpoint and a key, the `ai` module wires an unavailable provider and AI features answer that assistance is unavailable, which is the degradation 2.1 already requires. CI never holds a key: unit tests inject a fake provider, and adapter tests exercise the Foundry request and response mapping against a stubbed HTTP layer.
+All three are optional. The endpoint and the key are set together or not at all, an empty value counts as unset, and the endpoint must be `https`. Compose passes the three to `api` and `worker`. Without an endpoint and a key, the `ai` module wires an unavailable provider and AI features answer that assistance is unavailable, which is the degradation 2.1 already requires. CI never holds a key: unit tests inject a fake provider, and adapter tests exercise the Foundry request and response mapping against a stubbed HTTP layer.
 
 What the chosen model means for the adapter:
 
@@ -61,7 +67,7 @@ What the chosen model means for the adapter:
 - **`temperature` is not forwarded.** Microsoft notes that reasoning models often reject it, along with `top_p`, `presence_penalty` and `frequency_penalty`. It stays on the port as a hint for adapters whose models accept it.
 - **The provider does not enforce a schema.** The model's documented response formats are Text and JSON; the schema-enforced structured outputs Foundry lists for its GPT models are not among them. `completeStructured` asks for JSON and validates with `output.parse` before anything leaves the module, and a failed parse is a provider failure that degrades like one.
 - **English and Chinese** are its documented languages.
-- **Content filtering applies.** A `content_filter` finish reason or an HTTP 400 is reported as unavailable assistance, and the same prompt is not retried unchanged.
+- **Content filtering applies.** A refused prompt or answer comes back as HTTP 400 with the code `content_filter`, or with that finish reason. It is reported as unavailable assistance, and nothing sends the same prompt again by itself. Azure's [default filters](https://learn.microsoft.com/en-us/azure/foundry/guardrails/default-safety-policies) cover harmful content and attacks in the user's own message. The check for instructions hidden in documents is off by default, so the rules in 4.3 do not rely on it.
 
 The resource also carries these deployments. Any of them can replace the default through `AZURE_AI_FOUNDRY_DEPLOYMENT`, but check the replacement against the list above first, because what each accepts differs:
 
@@ -75,6 +81,7 @@ The resource also carries these deployments. Any of them can replace the default
 ### 2.1 Design Constraints
 
 - Domain handlers must depend on a TypeScript interface, not an SDK client.
+- Only the call gate calls the provider, and `pnpm run ai:check`, which a person starts by hand (`ARCHITECTURE.md` section 5.7).
 - Provider-specific request/response formats stay inside the adapter.
 - Use cases should express intent through typed inputs and output schemas.
 - Structured output must be validated before it leaves the AI module boundary.
@@ -84,52 +91,26 @@ The resource also carries these deployments. Any of them can replace the default
 ### 2.2 TypeScript Port Sketch
 
 ```ts
-export type LlmRole = 'system' | 'user' | 'assistant' | 'tool';
+export type LlmPurpose =
+  | 'incident-copilot'
+  | 'postmortem-draft'
+  | 'nl-query'
+  | 'weekly-digest'
+  | 'connection-check';
 
 export interface LlmMessage {
-  role: LlmRole;
+  role: 'system' | 'user';
   content: string;
 }
 
 export interface LlmUsage {
   inputTokens?: number;
+  /** Reasoning included. */
   outputTokens?: number;
-  totalTokens?: number;
-}
-
-export interface LlmCompletionRequest {
-  orgId: string;
-  purpose:
-    | 'incident-copilot'
-    | 'nl-query'
-    | 'weekly-digest'
-    | 'postmortem-draft';
-
-  messages: LlmMessage[];
-
-  /** A hint. Adapters whose models reject it drop it; see 2.0. */
-  temperature?: number;
-  /** For a reasoning model this bounds reasoning and answer together. */
-  maxOutputTokens?: number;
-
-  metadata?: {
-    actorUserId?: string;
-    incidentId?: string;
-    maintenanceId?: string;
-    serviceIds?: string[];
-    correlationId?: string;
-  };
-}
-
-export interface LlmCompletionResponse {
-  text: string;
-  usage?: LlmUsage;
-  providerRequestId?: string;
 }
 
 export interface StructuredOutputSchema<T> {
   name: string;
-  description?: string;
 
   /**
    * Runtime validation remains mandatory.
@@ -141,23 +122,37 @@ export interface StructuredOutputSchema<T> {
   parse(value: unknown): T;
 }
 
-export interface LlmStructuredRequest<T> extends LlmCompletionRequest {
+export interface LlmStructuredRequest<T> {
+  purpose: LlmPurpose;
+  messages: LlmMessage[];
   output: StructuredOutputSchema<T>;
+
+  /** For a reasoning model this bounds reasoning and answer together. */
+  maxOutputTokens: number;
+  /** A hint. Adapters whose models reject it drop it; see 2.0. */
+  temperature?: number;
+  /** Ends the call: the time limit, or the process stopping. */
+  signal: AbortSignal;
+}
+
+export interface LlmStructuredResponse<T> {
+  value: T;
+  usage?: LlmUsage;
+  providerRequestId?: string;
 }
 
 export interface LlmProviderPort {
-  complete(request: LlmCompletionRequest): Promise<LlmCompletionResponse>;
-
   completeStructured<T>(
     request: LlmStructuredRequest<T>,
-  ): Promise<{
-    value: T;
-    rawText?: string;
-    usage?: LlmUsage;
-    providerRequestId?: string;
-  }>;
+  ): Promise<LlmStructuredResponse<T>>;
 }
 ```
+
+Changed 2026-12-24, before any code was written:
+
+- The port has one method, because every v1 capability asks for structured output. The plain-text method had no caller.
+- A request names neither the organization nor the person. The gate knows both and logs them, so an adapter cannot send them to a provider by mistake.
+- The raw text is not returned, because nothing may log or store it (4.4).
 
 ### 2.3 Azure AI Foundry Adapter Sketch
 
@@ -174,33 +169,37 @@ export interface AzureAiFoundryConfig {
 export class AzureAiFoundryLlmProvider implements LlmProviderPort {
   constructor(private readonly config: AzureAiFoundryConfig) {}
 
-  async complete(
-    request: LlmCompletionRequest,
-  ): Promise<LlmCompletionResponse> {
-    // Map provider-agnostic messages to Azure AI Foundry request shape.
-    // Execute request.
-    // Normalize provider response into LlmCompletionResponse.
-    throw new Error('Not implemented');
-  }
-
   async completeStructured<T>(
     request: LlmStructuredRequest<T>,
-  ): Promise<{
-    value: T;
-    rawText?: string;
-    usage?: LlmUsage;
-    providerRequestId?: string;
-  }> {
-    // Ask provider for structured output where supported.
-    // Validate with request.output.parse before returning.
+  ): Promise<LlmStructuredResponse<T>> {
+    // POST `${endpoint}/openai/v1/chat/completions` once.
+    // Read choices[0].message.content, parse it as JSON,
+    // and validate it with request.output.parse before returning.
     throw new Error('Not implemented');
   }
 }
 ```
 
+What the adapter keeps to (decided 2026-12-24):
+
+- **No provider library.** It uses Node's own `fetch`. A library may repeat a failed call by itself, and each repeat is paid.
+- **The key goes to one place.** It travels only in the `Authorization` header, to the configured `https` endpoint. A redirect is a failure, so the key never follows one.
+- **What it sends** is `model`, `messages`, `response_format: {"type": "json_object"}` and `max_completion_tokens`, and nothing else. JSON mode guarantees valid JSON, not a shape, so the instructions say "JSON" and describe the shape.
+- **What counts as a failure:** any HTTP status but 200, a redirect, an answer over 1 MB, a `finish_reason` other than `stop`, an empty answer, text that is not JSON, and JSON that `output.parse` refuses.
+- **What a failure keeps:** the HTTP status, the provider's error code and the request id. The provider's error text is dropped, because it may repeat the prompt.
+
 ---
 
 ## 3. v1 Capabilities
+
+What all of them share (decided 2026-12-24):
+
+- **Operations, not screens.** v1 has no browser UI, so each capability is an operation in REST and in GraphQL, with the same fields in both (`ARCHITECTURE.md` section 7.1). Any member of an organization that has switched AI on may use it.
+- **Instructions and data stay apart.** The instructions are fixed text in our code, the same for every organization. Everything that comes from the database or from the person goes into the user message, marked as data.
+- **What does not fit is left out.** A prompt holds at most 40,000 bytes, counted after the cleaning in 4.4. WatchDog leaves out the oldest entries, or the least affected services, until it fits.
+- **`caveats` come from both.** The model names what it was unsure of. WatchDog adds what it left out, and what its own checks found.
+- **An id must be one that was given.** Any other id in an answer is dropped.
+- **Names and values are DOMAIN's.** Times are in UTC.
 
 ## 3.1 Incident Copilot
 
@@ -208,182 +207,130 @@ Incident Copilot assists operators during and after an incident. It does not pub
 
 ### Trigger
 
-Incident Copilot can be triggered by:
+A member asks for one of two things:
 
-- An authorized user opening an incident workspace.
-- An authorized user requesting a draft incident update.
-- A monitor producing a draft incident candidate after N consecutive failures.
-- An authorized user requesting impact or affected-service suggestions.
-- An authorized user requesting a postmortem draft after incident resolution.
+- a draft of an incident's next update, with suggestions for its impact and its affected services;
+- a draft postmortem, once the incident is resolved. A dismissed draft never was an incident, so it gets none.
+
+A monitor never starts it (decided 2026-12-24, owner). A draft incident that a monitor opened is opened without AI. A member can then ask for help with it.
 
 ### Inputs
 
-Domain entities and events:
+For an incident update:
 
-- `Incident`
-- `IncidentUpdate`
-- `Service`
-- `ServiceGroup`
-- `Monitor`
-- `CheckResult`
-- `UptimeRollup`
-- Incident lifecycle events from `DOMAIN.md`
-- Monitoring failure/recovery events from `DOMAIN.md`
+| What is sent | From |
+| --- | --- |
+| The incident's title, status, impact, start and end | `Incident` |
+| Its latest 20 timeline entries that the public page may show: status, message and time | `IncidentUpdate` |
+| Its affected services, and the organization's other live services to choose from: name, current status, and whether the public page shows it | `Service`, `IncidentServiceImpact` |
+| For each monitor of those services: type, state, consecutive failures and last error code | `Monitor`, `CheckResult` |
+| The status the update is for, and a note of up to 2,000 characters. Both are optional | The person who asks |
 
-Context envelope:
+For a postmortem:
 
-```ts
-export type IncidentImpact = 'none' | 'minor' | 'major' | 'critical';
+| What is sent | From |
+| --- | --- |
+| The incident's title, impact, start and end | `Incident` |
+| All its timeline entries, internal notes included: status, message and time | `IncidentUpdate` |
+| Its affected services and the impact on each | `Service`, `IncidentServiceImpact` |
+| For each monitor of those services: failed checks during the incident, counted by error code, as far back as raw results are kept | `Monitor`, `CheckResult` |
 
-export interface IncidentCopilotContext {
-  orgId: string;
-  actorUserId: string;
-
-  incident: {
-    id: string;
-    title: string;
-    status: 'draft' | 'investigating' | 'identified' | 'monitoring' | 'resolved';
-    impact?: IncidentImpact;
-    startedAt: string;
-    resolvedAt?: string;
-  };
-
-  affectedServices: Array<{
-    id: string;
-    name: string;
-    currentStatus: string;
-    manualOverrideStatus?: string;
-  }>;
-
-  recentUpdates: Array<{
-    id: string;
-    body: string;
-    createdAt: string;
-    createdByUserId: string;
-  }>;
-
-  recentCheckResults?: Array<{
-    monitorId: string;
-    serviceId: string;
-    checkedAt: string;
-    status: 'success' | 'failure';
-    latencyMs?: number;
-    errorCode?: string;
-    errorMessage?: string;
-  }>;
-
-  relatedMaintenanceIds?: string[];
-}
-```
+An entry that the public page never shows is an internal note: one written while the incident was a draft, or the text of a dismissal (`DOMAIN.md`, IncidentUpdate). It is never sent for an update, whose text is for customers. It is sent for a postmortem, which is internal. Section 4.4 lists what is never sent at all.
 
 ### Output Shape
 
 ```ts
-export interface IncidentCopilotOutput {
-  suggestedImpact?: {
+export interface IncidentUpdateDraft {
+  /** Written for customers. At most 4,000 characters, as many as an update may hold. */
+  message: string;
+  /** The status the text is for: the one asked for, or the incident's own. */
+  status: 'draft' | 'investigating' | 'identified' | 'monitoring' | 'resolved';
+
+  suggestedImpact: {
     value: 'none' | 'minor' | 'major' | 'critical';
     rationale: string;
-  };
+  } | null;
 
-  suggestedAffectedServices?: Array<{
+  suggestedServices: Array<{
     serviceId: string;
     confidence: 'low' | 'medium' | 'high';
     rationale: string;
   }>;
 
-  draftUpdate?: {
-    title?: string;
-    body: string;
-    intendedStatus?:
-      | 'draft'
-      | 'investigating'
-      | 'identified'
-      | 'monitoring'
-      | 'resolved';
-  };
+  caveats: string[];
+}
 
-  postmortemDraft?: {
-    summary: string;
-    impact: string;
-    timeline: Array<{
-      timestamp: string;
-      description: string;
-      sourceIncidentUpdateId?: string;
-      sourceCheckResultId?: string;
-    }>;
-    rootCause?: string;
-    resolution: string;
-    followUps: Array<{
-      title: string;
-      ownerHint?: string;
-      priority: 'low' | 'medium' | 'high';
-    }>;
-  };
+/** What a saved postmortem holds: `DOMAIN.md`, Postmortem. */
+export interface PostmortemContent {
+  summary: string;
+  impact: string;
+  timeline: Array<{
+    /** The entry this line is about, or null for a line a person added. */
+    incidentUpdateId: string | null;
+    at: string;
+    description: string;
+  }>;
+  rootCause: string | null;
+  resolution: string;
+  followUps: Array<{
+    title: string;
+    priority: 'low' | 'medium' | 'high';
+  }>;
+}
 
+export interface PostmortemDraft extends PostmortemContent {
   caveats: string[];
 }
 ```
 
+What WatchDog sets or checks itself, rather than trusting the model:
+
+- `status` is the one that was asked for.
+- Each line of a drafted timeline must cite an entry. WatchDog takes its time from that entry, and drops a line that cites none.
+- A message that names a service the public page does not show, affected or not, gets a caveat that says so, with the service's name.
+- Each text of a postmortem holds at most 4,000 characters, its timeline at most 50 lines and its follow-ups at most 20. The instructions ask for no more, and for the most important lines. Of an answer with more lines the draft keeps the first ones, and a caveat says so.
+- `rootCause` is null unless an entry states the cause. The instructions ask for this, and only a person can check it.
+
 ### Human Approval Gate
 
-Incident Copilot output must be presented as a draft or suggestion.
+A draft changes nothing. The person who approves it:
 
-The user must explicitly approve before WatchDog:
+- posts the update with the ordinary operation, sending the text as they want it and the draft's id;
+- applies a suggested impact or service with the ordinary edit of the incident. That is their own edit, and nothing records that a suggestion came before it;
+- saves the postmortem, edited as they like, with the draft's id.
 
-- Creates an `IncidentUpdate`.
-- Changes incident status.
-- Changes impact.
-- Changes affected services.
-- Sends notifications.
-- Publishes postmortem content.
-
-Approval should capture:
-
-```ts
-export interface AiApprovalRecord {
-  orgId: string;
-  actorUserId: string;
-  aiPurpose: 'incident-copilot' | 'postmortem-draft';
-  approvedAt: string;
-  sourceDraftId: string;
-  resultingEntityType: 'incident_update' | 'incident' | 'postmortem';
-  resultingEntityId: string;
-}
-```
+The row this writes is the approval record: who approved, when, and from which draft (`DOMAIN.md`, IncidentUpdate and Postmortem). `ARCHITECTURE.md` section 5.7 says why the module that owns the row accepts the draft. Subscribers are told about an accepted update as about any other.
 
 ---
 
 ## 3.2 Natural-Language Query
 
-Natural-Language Query allows authorized users to ask questions over status, incident, maintenance, monitoring, and uptime history.
+Natural-Language Query lets a member ask a question about the organization's incidents, maintenance and uptime.
 
-It is strictly read-only in v1.
+It is strictly read-only in v1. The model only picks a search. WatchDog runs it, writes the answer from its own rows and names them (decided 2026-12-24, owner).
 
 ### Trigger
 
-Triggered when an authorized user submits a natural-language question from the admin dashboard or another authenticated internal surface.
+Triggered when a member submits a question of up to 500 characters. It is a REST `POST` and a GraphQL mutation, although it changes nothing: each question is a paid call, a GraphQL client may repeat a query by itself, and a `GET` would write the question into the request log.
 
 Example questions:
 
 - "Which services had the most downtime this week?"
 - "Show incidents affecting checkout in the last 30 days."
 - "What was the uptime for the API service over the last 90 days?"
-- "Were there any incidents during scheduled maintenance?"
+- "What maintenance is planned for next week?"
 
 These examples are illustrative only and must not be treated as hardcoded prompts.
 
 ### Inputs
 
-Domain entities and read models:
+The prompt holds the question, today's UTC date and the instructions. **No stored data is sent.** The model repeats the service names as the question gives them, and WatchDog looks them up.
 
-- `Organization`
+To answer, WatchDog reads:
+
 - `Service`
-- `ServiceGroup`
-- `Incident`
-- `IncidentUpdate`
-- `Maintenance`
-- `Monitor`
-- `CheckResult`
+- `Incident` and `IncidentServiceImpact`
+- `Maintenance` and `MaintenanceService`
 - `UptimeRollup`
 
 The AI layer receives the active `orgId` from CQRS context. It must not accept tenant scope from free-form user text.
@@ -400,83 +347,84 @@ User question
   -> validated query object
   -> allowlisted query handler
   -> parameterized repository method
-  -> answer with cited source rows/entities
+  -> answer written by WatchDog, with its source rows
 ```
 
-The LLM may produce a structured query intent such as:
+The LLM produces one structured intent. A field that does not fit the kind is empty.
 
 ```ts
-export type NlQueryIntent =
-  | {
-      kind: 'incident_search';
-      serviceIds?: string[];
-      statuses?: Array<'draft' | 'investigating' | 'identified' | 'monitoring' | 'resolved'>;
-      impact?: Array<'none' | 'minor' | 'major' | 'critical'>;
-      from?: string;
-      to?: string;
-      limit?: number;
-    }
-  | {
-      kind: 'uptime_summary';
-      serviceIds?: string[];
-      from: string;
-      to: string;
-      bucket: 'day' | 'week' | 'month';
-    }
-  | {
-      kind: 'maintenance_search';
-      serviceIds?: string[];
-      from?: string;
-      to?: string;
-      states?: Array<'scheduled' | 'in_progress' | 'completed'>;
-      limit?: number;
-    }
-  | {
-      kind: 'status_history';
-      serviceIds?: string[];
-      from: string;
-      to: string;
-    };
+export interface NlQueryIntent {
+  /** 'unsupported' when no search fits the question. */
+  kind: 'uptime' | 'incidents' | 'maintenance' | 'unsupported';
+
+  /** Names as the question gives them: at most 10, of 1 to 120 characters. Empty means all. */
+  services: string[];
+
+  /** UTC dates, or null when the question names none. */
+  from: string | null;
+  to: string | null;
+
+  /** Empty means any. */
+  incidentStatuses: Array<'investigating' | 'identified' | 'monitoring' | 'resolved'>;
+  impacts: Array<'none' | 'minor' | 'major' | 'critical'>;
+  maintenanceStatuses: Array<'scheduled' | 'in_progress' | 'completed'>;
+
+  /** True when the question needs the moment a service's status changed. */
+  asksWhenStatusChanged: boolean;
+}
 ```
 
-The query dispatcher must reject:
+Every value is one of a fixed list, a date, or a name that is passed to SQL as a parameter. There is no field for an organization, for SQL or for a change, so a question that asks for one of these cannot get it. An intent that does not match the shape is refused.
 
-- Unknown intent kinds.
-- Unbounded time ranges.
-- Missing required date bounds for history queries.
-- Requests for cross-org data.
-- Requests to mutate state.
-- Requests to reveal raw prompts, hidden instructions, secrets, or unrelated internal data.
+How WatchDog runs one:
+
+- **Services** are matched by name or slug, in whole or in part, ignoring case. When a name matches none, the answer says so, and repeats the name only if the question contains it. Any other name is also left out of the `intent` that is returned, so no word of the model's own gets into an answer. An archived service is found only when the question names it.
+- **Dates.** Without any, the last 90 days count, and for maintenance the next 90 as well. With only a start, the period ends today, or 90 days after a start in the future. With only an end, it is the 90 days before it. A start after its end is refused. For uptime and incidents, days to come are cut off, and when none is left the answer says that the period has not begun. A search covers at most 400 days, as long as daily uptime is kept by default. A longer one is cut to the 400 days nearest today, and a caveat says so. The answer always names its period.
+- **Rows.** At most 50: the newest incidents and windows, or the services with the lowest uptime. A caveat gives the full number.
+- **Incidents** that nobody confirmed are left out: drafts, and drafts that were dismissed.
+- **Uptime** is the share of successful checks in the daily rollups. A service without any in the period is named as having no data, never as 100%.
+- **Status changes.** WatchDog does not record when a service's status changed (`DOMAIN.md`, Status recomputation). When `asksWhenStatusChanged` is true, a caveat says so, whatever the search found.
+- **`unsupported`** gets an answer that names what can be asked.
 
 ### Output Shape
 
 ```ts
 export interface NlQueryAnswer {
   question: string;
+  intent: NlQueryIntent;
 
-  interpretedIntent: NlQueryIntent;
-
+  /** Written by WatchDog from the rows below, never by the model. */
   answer: string;
 
-  rows?: Array<Record<string, unknown>>;
-
-  sources: Array<{
-    entityType:
-      | 'service'
-      | 'incident'
-      | 'incident_update'
-      | 'maintenance'
-      | 'monitor'
-      | 'check_result'
-      | 'uptime_rollup';
-    entityId: string;
-    label?: string;
-    timestamp?: string;
-  }>;
+  /** The rows the answer was written from. */
+  sources: NlQuerySource[];
 
   caveats: string[];
 }
+
+export interface NlQuerySource {
+  entityType: 'service' | 'incident' | 'maintenance';
+  entityId: string;
+  /** The service's name, or the title of the incident or window. */
+  label: string;
+
+  /** When it began and ended. For uptime, the first and last day counted. */
+  from: string;
+  to: string | null;
+
+  /** Incidents and maintenance only. */
+  status: string | null;
+  /** Incidents only. */
+  impact: string | null;
+
+  /** Uptime only. */
+  totalChecks: number | null;
+  failedChecks: number | null;
+  uptimeRatio: number | null;
+}
 ```
+
+Questions and answers are not stored.
 
 ### Human Approval Gate
 
@@ -493,133 +441,78 @@ However:
 
 ## 3.3 Weekly Digest
 
-Weekly Digest summarizes each organization's operational history for the week.
+Weekly Digest summarizes an organization's operational history for one week, for its members to read.
 
 ### Trigger
 
-Triggered by a scheduled application workflow.
+- The worker writes one every Monday, for the week before, for each organization that switched the digest on (decided 2026-12-24, owner). `ARCHITECTURE.md` section 5.7 says when one is due and how often it is tried.
+- A member can ask for one, for any week that has ended and began at most 400 days ago, once its uptime is complete. The worker still writes its own.
 
-The digest may also be generated manually by an authorized user for preview.
+A week runs from Monday to Sunday in UTC, because uptime is counted in UTC days and organizations have no time zone.
+
+**A week in which nothing happened makes no call and gets no digest:** no incident was open in it, no maintenance window fell in it, and no check failed. A member who asks for such a week is told so.
 
 ### Inputs
 
-Domain entities and events:
+| What is sent | From |
+| --- | --- |
+| The week's incidents: title, status, impact, start, end, affected services and number of updates | `Incident`, `IncidentServiceImpact`, `IncidentUpdate` |
+| Its maintenance windows: title, status, start, end and services | `Maintenance`, `MaintenanceService` |
+| Each service with a failed check: name, checks, failed checks and uptime ratio | `Service`, `UptimeRollup` |
+| How many services had no failed check | `UptimeRollup` |
 
-- `Incident`
-- `IncidentUpdate`
-- `Maintenance`
-- `Service`
-- `Monitor`
-- `CheckResult`
-- `UptimeRollup`
-- Notification subscriber/channel configuration from the notification module
-
-Time window:
-
-```ts
-export interface WeeklyDigestWindow {
-  orgId: string;
-  from: string;
-  to: string;
-  timezone: string;
-}
-```
-
-Digest input:
-
-```ts
-export interface WeeklyDigestInput {
-  orgId: string;
-  window: WeeklyDigestWindow;
-
-  services: Array<{
-    id: string;
-    name: string;
-    groupId?: string;
-  }>;
-
-  incidents: Array<{
-    id: string;
-    title: string;
-    impact?: 'none' | 'minor' | 'major' | 'critical';
-    status: 'draft' | 'investigating' | 'identified' | 'monitoring' | 'resolved';
-    startedAt: string;
-    resolvedAt?: string;
-    affectedServiceIds: string[];
-    updateCount: number;
-  }>;
-
-  maintenanceWindows: Array<{
-    id: string;
-    title: string;
-    state: 'scheduled' | 'in_progress' | 'completed';
-    startsAt: string;
-    endsAt: string;
-    affectedServiceIds: string[];
-  }>;
-
-  uptime: Array<{
-    serviceId: string;
-    date: string;
-    uptimePercentage: number;
-    totalChecks: number;
-    failedChecks: number;
-  }>;
-}
-```
+Incidents that nobody confirmed are left out, as in 3.2.
 
 ### Output Shape
 
 ```ts
-export interface WeeklyDigestDraft {
-  subject: string;
+export interface WeeklyDigestContent {
+  /** The Monday and the Sunday of the week, in UTC. */
+  weekStart: string;
+  weekEnd: string;
 
+  // Written by the model.
   summary: string;
-
   highlights: string[];
-
-  incidentSummary: Array<{
-    incidentId: string;
-    title: string;
-    impact?: 'none' | 'minor' | 'major' | 'critical';
-    impactSummary: string;
-    timelineSummary: string;
-  }>;
-
-  uptimeSummary: Array<{
-    serviceId: string;
-    serviceName: string;
-    uptimePercentage: number;
-    notableEvents: string[];
-  }>;
-
-  maintenanceSummary: Array<{
-    maintenanceId: string;
-    title: string;
-    outcome: string;
-  }>;
-
   recommendedFollowUps: Array<{
     title: string;
     rationale: string;
     priority: 'low' | 'medium' | 'high';
   }>;
 
+  // Written by WatchDog from its own rows, at most 50 of each.
+  incidents: Array<{
+    incidentId: string;
+    title: string;
+    status: 'investigating' | 'identified' | 'monitoring' | 'resolved';
+    impact: 'none' | 'minor' | 'major' | 'critical';
+    startedAt: string;
+    resolvedAt: string | null;
+  }>;
+  maintenance: Array<{
+    maintenanceId: string;
+    title: string;
+    status: 'scheduled' | 'in_progress' | 'completed';
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+  }>;
+  uptime: Array<{
+    serviceId: string;
+    serviceName: string;
+    totalChecks: number;
+    failedChecks: number;
+    uptimeRatio: number;
+  }>;
+
   caveats: string[];
 }
 ```
 
+The model writes sentences, and WatchDog supplies every list and number beside them. A reader can therefore check the text against facts the model did not write.
+
 ### Human Approval Gate
 
-Weekly Digest is generated as a draft.
-
-Before delivery through the notification channel:
-
-- An authorized user must preview the content.
-- An authorized user must approve sending.
-- The notification module performs delivery after approval.
-
-For notification channel behavior, see the owning notification documentation.
+A digest is a draft that members read, and in v1 it goes no further: WatchDog sends it to no one and publishes it nowhere. So there is nothing to approve. Emailing it, with an approval step, is on the roadmap after v1 (`ROADMAP.md`).
 
 ---
 
@@ -666,11 +559,11 @@ Allowed actions:
 - Producing structured read-only query intents.
 - Preparing human-reviewable content.
 
-## 4.3 Prompt Injection Resistance for NL Query
+## 4.3 Prompt Injection Resistance
 
-Natural-language input must be treated as untrusted user content.
+Natural-language input must be treated as untrusted user content, and so must every other text in a prompt.
 
-The NL Query feature must ignore attempts to:
+**Questions.** The NL Query feature must ignore attempts to:
 
 - Override system or developer instructions.
 - Request raw SQL execution.
@@ -679,60 +572,38 @@ The NL Query feature must ignore attempts to:
 - Bypass role checks.
 - Convert a read-only flow into a write operation.
 
-The LLM output is only an intermediate structured intent. It must pass validation and be executed through allowlisted query handlers.
+The LLM output is only an intermediate structured intent. It must pass validation and be executed through allowlisted query handlers. WatchDog writes the answer, so the most a question can achieve is another allowed search in the same organization.
 
-```ts
-export interface NlQueryGuardrailResult {
-  allowed: boolean;
-  reason?: string;
-  normalizedQuestion?: string;
-}
-```
+**Drafts** (decided 2026-12-24):
+
+- **No text that a stranger can write reaches a prompt.** The error text of a check is one, because the checked server chooses it. The error code is sent instead, which is one of WatchDog's own fixed list.
+- What members wrote does reach it, as data. A member can therefore steer the drafts of their own organization, and a person reads each draft before it is used.
+- WatchDog acts on nothing in a draft. It stores the text, and checks the ids and values.
 
 ## 4.4 PII and Log Handling
 
 AI requests may contain operational metadata, incident descriptions, and user-authored updates. Treat this data as sensitive.
 
+**What leaves the server.** Once an organization has switched AI on, each use, and each Monday digest where that is on, sends the texts listed under Inputs in section 3 to the provider, which in v1 is Microsoft. The operation that switches AI on lists them in its own description, the internal notes of a postmortem and what members type included. These are never sent:
+
+- the organization's name, and any user's name, id or email address;
+- anything about a subscriber;
+- a monitor's target or configuration, the text of a check error, and raw check payloads.
+
+Before a text is sent, the gate replaces email addresses, credentials inside URLs, and strings that look like tokens or keys. This is a best effort. Anything else that a member writes into an incident is sent as it is.
+
+**What Microsoft does with it**, by its [own page](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy) on 2026-12-24: it trains no model on prompts or answers, and does not pass them to the model's maker. When its systems suspect abuse, a sample may be stored and read by Microsoft staff.
+
 Rules:
 
-- Do not log full prompts by default.
-- Do not log raw LLM responses by default.
+- Never log a prompt, a question, an answer or the key, at any log level.
 - Log correlation IDs, purpose, org ID, actor user ID, provider request ID, latency, and token counts where available.
 - Redact email addresses, tokens, URLs with embedded credentials, headers, and secrets.
-- Avoid including raw check payloads unless explicitly needed.
 - Prefer compact summaries over full event dumps.
-- Store AI drafts as application data only when needed for review, approval, or audit.
-- Retain approval records for customer-facing AI-assisted actions.
+- Store drafts, because a person has to read them (`DOMAIN.md`, AiDraft). Do not store questions and answers.
+- The approval record for a customer-facing text is the row that the accepted draft became (`DOMAIN.md`, IncidentUpdate).
 
-Suggested audit metadata:
-
-```ts
-export interface AiAuditMetadata {
-  orgId: string;
-  actorUserId?: string;
-  purpose:
-    | 'incident-copilot'
-    | 'nl-query'
-    | 'weekly-digest'
-    | 'postmortem-draft';
-
-  provider: 'azure-ai-foundry';
-  /** Which deployment wrote it, so a draft stays attributable after a swap. */
-  deployment: string;
-  providerRequestId?: string;
-
-  inputEntityRefs: Array<{
-    entityType: string;
-    entityId: string;
-  }>;
-
-  outputDraftId?: string;
-
-  approvedActionId?: string;
-
-  createdAt: string;
-}
-```
+A draft's row says which deployment wrote it, for whom, from which stored rows, and with how many tokens. The log line of its call says how the call went (`ARCHITECTURE.md` section 5.7).
 
 ---
 

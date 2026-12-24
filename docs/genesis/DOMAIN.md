@@ -116,7 +116,7 @@ Lifecycle aggregate for service-impacting incidents.
 | `created_by_user_id` | `text null` | Ref -> Better Auth user; null for system-created draft |
 | `origin_monitor_id` | `uuid null` | FK -> `monitors.id`; set for monitor-born draft incidents |
 | `origin_failure_episode` | `integer null` | The originating monitor's `failure_episode` when the draft was opened; set with `origin_monitor_id`, null otherwise |
-| `source` | `text` | CHECK: `manual`, `monitoring`, `ai_assisted` |
+| `source` | `text` | CHECK: `manual`, `monitoring`, `ai_assisted`. Nothing writes `ai_assisted` in v1, because AI drafts texts and never opens an incident (decided 2026-12-24, owner) |
 | `created_at` | `timestamptz` | Required |
 | `updated_at` | `timestamptz` | Required |
 
@@ -185,6 +185,7 @@ Append-only update timeline for an incident.
 | `status` | `text` | CHECK: `draft`, `investigating`, `identified`, `monitoring`, `resolved`; status after this update |
 | `message` | `text` | Public/admin update body |
 | `created_by_user_id` | `text null` | Ref -> Better Auth user; null for system-generated |
+| `ai_draft_id` | `uuid null` | FK -> `ai_drafts.id`, tenant-aware and tied to the same incident; the AI draft this entry was accepted from, null for every other entry. Unique where not null |
 | `created_at` | `timestamptz` | Required; when the entry was written, for display; not the order, because the clock can step back |
 | `sequence` | `bigint` | Generated always as identity; the timeline order, assigned at insert under the incident's row lock, so it follows the lock rather than the clock (Epic 2 D-1); `watchdog_app` is granted insert on every other column, so tenant code cannot choose it |
 
@@ -201,6 +202,7 @@ FKs:
 
 - `org_id` -> Better Auth `organization.id`
 - `incident_id` -> `incidents.id`
+- `ai_draft_id` -> `ai_drafts.id`
 - `created_by_user_id` -> Better Auth user table
 
 Tenant scoping: carries `org_id`.
@@ -210,6 +212,34 @@ Invariants:
 - Updates are append-only.
 - Incident current status is updated by the command handler in the same transaction that appends the update.
 - Every public lifecycle transition appends an update and emits `incident.update_posted`; `incident.state_changed` remains admin-only.
+- An entry accepted from an AI draft names the draft in `ai_draft_id`, and that row is the approval record: `created_by_user_id` approved the text, at `created_at`. The text is the one that person sent, which may differ from the draft. A draft is accepted at most once, and only by a person: a command that names a draft but no person is refused (decided 2026-12-24, owner).
+
+---
+
+### Postmortem
+
+The report on a resolved incident, saved by a person. Owned by the `incident` module. Decided 2026-12-24 (owner), Epic 7.
+
+| Field | Type | Constraints / Notes |
+|---|---:|---|
+| `id` | `uuid` | PK |
+| `org_id` | `text` | FK -> Better Auth `organization.id` |
+| `incident_id` | `uuid` | FK -> `incidents.id`, tenant-aware |
+| `content` | `jsonb` | Summary, impact, timeline, root cause, resolution and follow-ups, in the shape AI.md section 3.1 gives. Checked against that shape before it is stored, and an entry that its timeline cites must be one of the same incident |
+| `ai_draft_id` | `uuid null` | FK -> `ai_drafts.id`, as on IncidentUpdate; null when no AI draft was used. Unique where not null |
+| `created_by_user_id` | `text null` | Ref -> Better Auth user; who saved it |
+| `created_at` | `timestamptz` | Required |
+| `sequence` | `bigint` | Generated always as identity; the incident's version with the highest one is the current postmortem |
+
+Tenant scoping: carries `org_id`; RLS enabled, forced, with the standard policy.
+
+Rules:
+
+- **Append-only.** Each save is a new version, so an edit never destroys the one before it. `watchdog_app` holds neither `UPDATE` nor `DELETE` on the table. A read returns the newest version.
+- **Only for a `resolved` incident that was confirmed.** A dismissed draft is `resolved` too, but nobody confirmed that it was an incident.
+- **Internal.** Every member of the organization can read it. It never appears on the public status page, in the feed or in an email.
+- A version accepted from an AI draft names the draft, and is its approval record, as on IncidentUpdate.
+- Saving one emits no event: no status moves, and nothing public changes.
 
 ---
 
@@ -528,6 +558,88 @@ Tenant scoping: carries `org_id`; RLS enabled, forced, with the standard policy.
 
 ---
 
+### AiSettings
+
+Whether an organization uses AI assistance. One row per organization, and no row means off. Owned by the `ai` module, like the three entities after it. Decided 2026-12-24 (owner), Epic 7. AI.md owns what the AI does, and ARCHITECTURE section 5.7 owns how its calls run.
+
+| Field | Type | Constraints / Notes |
+|---|---:|---|
+| `org_id` | `text` | PK; FK -> Better Auth `organization.id` |
+| `enabled_at` | `timestamptz null` | When AI was switched on; null while it is off |
+| `enabled_by_user_id` | `text null` | Ref -> Better Auth user; who switched it on |
+| `weekly_digest_enabled_at` | `timestamptz null` | When the Monday digest was switched on; null while it is off |
+| `updated_at` | `timestamptz` | Required |
+
+Tenant scoping: carries `org_id`; RLS enabled, forced, with the standard policy.
+
+- AI is off until a member switches it on, because from then on the organization's texts go to the AI provider (AI.md section 4.4).
+- The Monday digest can be on only while AI is on, which a `CHECK` enforces. Switching AI off switches both off, so switching it on again starts nothing by itself.
+- Switching on what is already on changes nothing: the time and the person stay.
+
+### AiDraft
+
+One text the AI wrote for a person to read. This is the only place the AI's output is stored. Decided 2026-12-24 (owner), Epic 7.
+
+| Field | Type | Constraints / Notes |
+|---|---:|---|
+| `id` | `uuid` | PK |
+| `org_id` | `text` | FK -> Better Auth `organization.id` |
+| `kind` | `text` | CHECK: `incident_update`, `postmortem`, `weekly_digest` |
+| `incident_id` | `uuid null` | FK -> `incidents.id`, tenant-aware; set for an incident update and a postmortem, null for a digest |
+| `week_start` | `date null` | The Monday a digest's week begins, in UTC; null for the other kinds |
+| `content` | `jsonb` | The draft, in the shape AI.md sections 3.1 and 3.3 give |
+| `sources` | `jsonb` | The type and id of each stored row the prompt was written from |
+| `requested_by_user_id` | `text null` | Ref -> Better Auth user; null when the worker wrote the Monday digest |
+| `provider` | `text` | `azure-ai-foundry` in v1 |
+| `deployment` | `text` | The deployment that wrote it, so a draft stays attributable after a swap |
+| `provider_request_id` | `text null` | The provider's id for the call |
+| `input_tokens` | `integer null` | As the provider reported them |
+| `output_tokens` | `integer null` | As the provider reported them; reasoning included |
+| `created_at` | `timestamptz` | Required |
+
+Tenant scoping: carries `org_id`; RLS enabled, forced, with the standard policy.
+
+- **A draft changes nothing by itself.** A person accepts it through the module that owns the result, and the row that module writes names the draft: an `incident_updates` entry or a `postmortems` version. A digest is only read.
+- **What the AI wrote is never altered.** `watchdog_app` holds no `UPDATE` on the table. It keeps `DELETE`, for retention.
+- A `CHECK` ties `kind` to `incident_id` and `week_start`. A unique key on `(id, incident_id, org_id)` is what the accepting tables reference, so a draft can only be accepted for its own incident.
+- **Retention.** A draft that nothing names is deleted `AI_DRAFT_RETENTION_DAYS` (default 90) after it was written, and so is every digest. A draft that an entry or a postmortem names stays, and the foreign key refuses its deletion.
+- Questions and their answers are not stored.
+
+### AiUsage
+
+How many AI calls were made on each UTC day. The limits in ARCHITECTURE section 5.7 read it. Decided 2026-12-24 (owner), Epic 7.
+
+| Field | Type | Constraints / Notes |
+|---|---:|---|
+| `scope` | `text` | CHECK: `person`, `worker`, `organization`, `server` |
+| `scope_id` | `text` | The user's or the organization's id; empty for the worker and the server |
+| `day` | `date` | The UTC day |
+| `calls` | `integer` | Calls counted for that scope on that day |
+
+Composite PK:
+
+- (`scope`, `scope_id`, `day`)
+
+A call that a person asks for counts for the person, the organization and the server. A Monday digest has no person, so it counts for the worker instead.
+
+**Not tenant-scoped.** It has no `org_id` and no row-level security, because the calls of one person, of the worker and of the whole server span organizations, and a policy would hide them from the count. It holds ids and numbers, never a text. Only the call gate and its retention read or write it, and no API returns it. `scope_id` has no foreign key; rows are deleted after `AI_DRAFT_RETENTION_DAYS`.
+
+### AiDigestProgress
+
+How far the worker is with each organization's Monday digest. One row per organization. Decided 2026-12-24 (owner), Epic 7. ARCHITECTURE section 5.7 owns when a digest is due and how often it is tried.
+
+| Field | Type | Constraints / Notes |
+|---|---:|---|
+| `org_id` | `text` | PK; FK -> Better Auth `organization.id` |
+| `week_start` | `date` | The Monday of the latest week the worker took up |
+| `attempts` | `integer` | Tries for that week (ARCHITECTURE section 5.7) |
+| `next_attempt_at` | `timestamptz null` | When the next try may start; null once the week is finished, whatever came of it |
+| `updated_at` | `timestamptz` | Required |
+
+Tenant scoping: carries `org_id`; RLS enabled, forced, with the standard policy.
+
+---
+
 ## ERD
 
 ```mermaid
@@ -591,6 +703,18 @@ erDiagram
     uuid incident_id FK
     text status
     text message
+    text created_by_user_id FK
+    uuid ai_draft_id FK
+    timestamptz created_at
+    bigint sequence
+  }
+
+  POSTMORTEM {
+    uuid id PK
+    text org_id FK
+    uuid incident_id FK
+    jsonb content
+    uuid ai_draft_id FK
     text created_by_user_id FK
     timestamptz created_at
     bigint sequence
@@ -709,6 +833,46 @@ erDiagram
     timestamptz updated_at
   }
 
+  AI_SETTINGS {
+    text org_id PK
+    timestamptz enabled_at
+    text enabled_by_user_id FK
+    timestamptz weekly_digest_enabled_at
+    timestamptz updated_at
+  }
+
+  AI_DRAFT {
+    uuid id PK
+    text org_id FK
+    text kind
+    uuid incident_id FK
+    date week_start
+    jsonb content
+    jsonb sources
+    text requested_by_user_id FK
+    text provider
+    text deployment
+    text provider_request_id
+    integer input_tokens
+    integer output_tokens
+    timestamptz created_at
+  }
+
+  AI_USAGE {
+    text scope PK
+    text scope_id PK
+    date day PK
+    integer calls
+  }
+
+  AI_DIGEST_PROGRESS {
+    text org_id PK
+    date week_start
+    integer attempts
+    timestamptz next_attempt_at
+    timestamptz updated_at
+  }
+
   AUTH_ORGANIZATION ||--o{ SERVICE_GROUP : owns
   SERVICE_GROUP ||--o{ SERVICE : groups
   AUTH_ORGANIZATION ||--o{ SERVICE : owns
@@ -734,6 +898,16 @@ erDiagram
   AUTH_ORGANIZATION ||--o{ SUBSCRIBER : has
   SUBSCRIBER ||--o{ NOTIFICATION_DELIVERY : owed
   AUTH_ORGANIZATION ||--o| NOTIFICATION_CURSOR : tracked_by
+
+  AUTH_ORGANIZATION ||--o| AI_SETTINGS : switches_on
+  AUTH_ORGANIZATION ||--o{ AI_DRAFT : owns
+  AUTH_ORGANIZATION ||--o| AI_DIGEST_PROGRESS : tracked_by
+  AUTH_USER ||--o{ AI_DRAFT : requests
+  INCIDENT ||--o{ AI_DRAFT : drafted_for
+  INCIDENT ||--o{ POSTMORTEM : reported_by
+  AUTH_USER ||--o{ POSTMORTEM : saves
+  AI_DRAFT ||--o| INCIDENT_UPDATE : accepted_as
+  AI_DRAFT ||--o| POSTMORTEM : accepted_as
 ```
 
 Better Auth team and membership relationships are intentionally omitted from the WatchDog ERD because their table shapes are owned by the Better Auth organization plugin.
@@ -753,6 +927,7 @@ Tenant-scoped WatchDog tables:
 - `incidents`
 - `incident_updates`
 - `incident_service_impacts`
+- `postmortems`
 - `maintenance`
 - `maintenance_services`
 - `monitors`
@@ -763,6 +938,11 @@ Tenant-scoped WatchDog tables:
 - `subscribers`
 - `notification_deliveries`
 - `notification_cursors`
+- `ai_settings`
+- `ai_drafts`
+- `ai_digest_progress`
+
+`ai_usage` is the one WatchDog table that is not tenant-scoped. AiUsage says why, and what keeps it safe.
 
 Better-Auth-owned tables:
 
@@ -837,7 +1017,7 @@ alter table services
 
 Two details make it work. `MATCH SIMPLE`, the default, leaves the constraint unenforced when any column is null, so a nullable reference such as an ungrouped service stays legal. And `on delete set null (service_group_id)` names the column to clear, because `org_id` is `NOT NULL` and a plain `SET NULL` would try to clear it too.
 
-This applies to every such relationship in this document — `incident_service_impacts` to `incidents` and `services`, `maintenance_services` to `maintenance` and `services`, `incidents.origin_monitor_id` to `monitors`, `check_results`, `uptime_rollups` and `monitor_ssl_warnings` to their monitors. `src/shared/db/tenant-rls-coverage.integration.test.ts` fails on any foreign key between two `org_id` tables that omits it.
+This applies to every such relationship in this document — `incident_service_impacts` to `incidents` and `services`, `maintenance_services` to `maintenance` and `services`, `incidents.origin_monitor_id` to `monitors`, `check_results`, `uptime_rollups` and `monitor_ssl_warnings` to their monitors, `ai_drafts` and `postmortems` to `incidents`, `incident_updates.ai_draft_id` and `postmortems.ai_draft_id` to `ai_drafts`. `src/shared/db/tenant-rls-coverage.integration.test.ts` fails on any foreign key between two `org_id` tables that omits it.
 
 ### Join table policy sketch
 
@@ -1488,7 +1668,7 @@ An `*.updated` event announces a change, not an attempt. `UpdateIncidentCommand`
 
 ### AI events
 
-AI events are internal audit/domain events. AI does not publish customer-facing content autonomously.
+AI events are internal audit/domain events. AI does not publish customer-facing content autonomously. Each is emitted once, after the draft is stored or the answer is ready, and carries ids only, never a draft's text or a question (decided 2026-12-24).
 
 | Event name | Emitted when | Bridge to LISTEN/NOTIFY | Visibility |
 |---|---|---:|---|

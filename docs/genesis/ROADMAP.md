@@ -30,7 +30,7 @@ All Better Auth v1 organization roles, `owner`, `admin`, and `member`, can perfo
 | RSS/Atom feed | Public status pages expose a feed for incident and maintenance lifecycle events. | Feed tests validate XML shape and event ordering for incident updates and maintenance created/started/completed events. |
 | Public subscribe flow | Visitors can subscribe to public status updates by email. | E2E tests cover subscribe, confirmation, unsubscribe, and notification dispatch. |
 | AI Incident Copilot | AI can draft incident updates, suggest impact/affected services, and draft postmortems. All outputs require human approval. | Unit tests mock the provider port and assert draft-only outputs. See `AI.md`. |
-| AI NL Query | Users can ask natural-language questions over status and uptime history. | Tests assert structured query intent, scoped data access, and response shape. See `AI.md`. |
+| AI NL Query | Users can ask natural-language questions over incident, maintenance and uptime history. | Tests assert structured query intent, scoped data access, and response shape. See `AI.md`. |
 | AI weekly digest | AI can draft a weekly operational digest for human review. | Tests assert digest generation from scoped events/rollups and no autonomous publishing. See `AI.md`. |
 | AI provider port | AI use cases depend on a provider-agnostic port; Azure AI Foundry is only an adapter implementation. | Unit tests inject a fake provider; adapter tests cover Foundry request/response mapping. See `AI.md`. |
 | REST API | REST endpoints exist under `/api` with TypeBox schemas and Swagger coverage. | Contract tests validate schemas; Swagger is available at `/api-docs`. |
@@ -71,6 +71,7 @@ Phase numbers are names. Delivery order is 1, 2, 3, stabilization, 5, 4, 6 (deci
 | 11 | Correlation/triage agent | v1 AI is assistive and human-approved; correlation needs more operational signal and confidence controls. See `AI.md`. |
 | 12 | Remediation agent | Remediation is higher-risk than drafting and must wait until approval, audit, and rollback patterns are mature. See `AI.md`. |
 | 13 | MCP server | External-agent integration is valuable after the internal provider port and AI use cases stabilize. See `AI.md`. |
+| 14 | Weekly digest by email | v1 drafts the digest for members to read (decided 2026-12-24, owner). Sending it needs a list of receivers, an approval step and a delivery of its own kind. See `AI.md`. |
 
 ## 4. Explicit Non-goals for v1
 
