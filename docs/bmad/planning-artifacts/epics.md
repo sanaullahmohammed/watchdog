@@ -1,6 +1,6 @@
 ---
 stepsCompleted: [1, 2, 3]
-epicsWithStories: [1, 2, 3, 9, 5, 4, 6]
+epicsWithStories: [1, 2, 3, 9, 5, 4, 6, 7]
 inputDocuments:
   - docs/bmad/planning-artifacts/PRD.md
   - docs/bmad/planning-artifacts/Architecture.md
@@ -41,7 +41,7 @@ FR19: Email notifications — Mailpit is included in compose; notification email
 FR20: RSS/Atom feed — Public status pages expose a feed for incident and maintenance lifecycle events. (Phase 6)
 FR21: Public subscribe flow — Visitors can subscribe to public status updates by email. (Phase 6)
 FR22: AI Incident Copilot — AI can draft incident updates, suggest impact/affected services, and draft postmortems. All outputs require human approval. (Phase 6)
-FR23: AI NL Query — Users can ask natural-language questions over status and uptime history. (Phase 6)
+FR23: AI NL Query — Users can ask natural-language questions over incident, maintenance and uptime history. (Phase 6)
 FR24: AI weekly digest — AI can draft a weekly operational digest for human review. (Phase 6)
 FR25: AI provider port — AI use cases depend on a provider-agnostic port; Azure AI Foundry is only an adapter implementation. (Phase 6)
 FR26: REST API — REST endpoints exist under `/api` with TypeBox schemas and Swagger coverage. (Phase 3)
@@ -197,10 +197,19 @@ People find out without watching the page: email to confirmed subscribers, an At
 
 ### Epic 7: AI assistance
 
-An operator drafts incident updates, postmortems and weekly digests with assistance, and queries status history in natural language. Every output is human-approved; nothing is published autonomously.
+An operator drafts incident updates, postmortems and weekly digests with assistance, and asks about incidents, maintenance and uptime in natural language. Every output is human-approved; nothing is published autonomously.
 **FRs covered:** FR22, FR23, FR24, FR25
 
 **Unblocked 2026-09-21.** The `TODO(human)` that held this epic is resolved in `docs/genesis/AI.md` section 2.0: `DeepSeek-V4-Flash` (version 2026-04-23) on the `/openai/v1/` route, so there is no API version to pin, authenticated by an API key from `.env`. The epic's first story adds the three `AZURE_AI_FOUNDRY_*` variables to `src/config/env.ts`, all optional, so a missing key degrades to unavailable assistance rather than failing boot, and CI needs no key. The chosen model is a reasoning model without schema-enforced output, and section 2.0 records what that obliges the adapter to do.
+
+- Stories written 2026-12-24 from the owner's decisions of that day (`epic-7-open-decisions.md`), recorded first in DOMAIN (IncidentUpdate, Postmortem, AiSettings, AiDraft, AiUsage, AiDigestProgress), ARCHITECTURE (5.7) and AI.md (1 to 4):
+  - AI is off for an organization until one of its members switches it on;
+  - every call is counted: 20 a day per person, 40 per organization, 100 for the server;
+  - AI starts nothing by itself, except the Monday digest where it is switched on;
+  - the module that owns a thing accepts the AI's draft of it, and the row it writes is the approval record;
+  - questions cover incidents, maintenance and uptime, and WatchDog writes the answer;
+  - digests are read in WatchDog and emailed to no one in v1;
+  - one real call, started by the owner, comes right after the first story.
 
 ### Epic 8: Release readiness
 
@@ -3012,3 +3021,889 @@ So that the parts proven separately are proven together.
 **Given** a subscriber who never confirms
 **When** an update is posted and the pass runs
 **Then** they are sent nothing
+
+## Epic 7: AI assistance
+
+A member gets help with writing and with looking things up: drafts of incident updates, postmortems and weekly digests, suggestions for an incident's impact and services, and answers to questions in plain language. The AI only drafts and suggests. A person approves everything that customers see.
+
+**FRs covered:** FR22, FR23, FR24, FR25
+
+Written 2026-12-24 from the following sources:
+- AI.md sections 1 to 4;
+- ARCHITECTURE sections 5.4.1, 5.7, 6.0 and 7.1;
+- DOMAIN (IncidentUpdate, Postmortem, AiSettings, AiDraft, AiUsage, AiDigestProgress, the event catalog);
+- ROADMAP's four verification lines;
+- the owner's decisions of 2026-12-24 (`docs/bmad/planning-artifacts/epic-7-open-decisions.md`).
+
+Those decisions were recorded in the first three before these stories were written. The ones that shape the stories:
+
+- **Off until switched on.** An organization uses AI only after one of its members switched it on. AI starts nothing by itself, except the Monday digest, which has a switch of its own.
+- **Every call of the api and the worker is counted.** 20 calls a day per person, 40 per organization and 100 for the whole server, all configurable. The Monday digests get at most half of the 100. Past a limit, AI answers "limit reached" until midnight UTC, and everything else works.
+- **One port, one gate.** Every feature depends on our own interface, and every call goes through one gate that checks, cleans, counts and logs it. Nothing repeats a call by itself.
+- **The `ai` module only drafts.** The module that owns a thing accepts the draft of it. The row it writes names the draft, and that row is the approval record.
+- **WatchDog supplies the facts.** The model writes sentences and picks a search. Answers to questions, and every list and number in a digest, come from WatchDog's own rows.
+- **The request waits** for the model, at most 45 seconds.
+- **Digests are read in WatchDog.** v1 emails them to no one. Postmortems are kept with their incident, for members only.
+- **Kept for 90 days.** Unused drafts and digests are then deleted. An accepted draft stays. Questions and answers are not stored.
+
+Fourteen stories, in order. Each depends only on earlier ones:
+
+- 7.1 reaches the provider. One real call, started by the owner, proves it before anything is built on it.
+- 7.2 and 7.3 switch AI on for an organization, and bound every call.
+- 7.4 to 7.6 draft an incident update, suggest the impact and the services, and post what a person approved.
+- 7.7 to 7.9 draft a postmortem, save it, and read drafts again.
+- 7.10 and 7.11 answer questions.
+- 7.12 and 7.13 write the weekly digest, on request and on Mondays; 7.14 deletes what is old.
+
+> **Constraint 5, surfaced.** Stories 7.2, 7.3, 7.9 and 7.14 map to none of ROADMAP's AI lines. Each traces to a decision of the owner instead: 7.2 to D5, 7.3 to D6, 7.9 and 7.14 to D8. 7.9 also serves ROADMAP's GraphQL line, "including the reads a client needs to reopen everything it can edit".
+>
+> **Constraint 2, surfaced.** Story 7.6 changes two commands, posting an update and moving an incident. Both write the same row through `appendUpdate`, and one without the other would leave a way to post a draft with no record of it.
+>
+> **Cross-module reads.** The `ai` module reads `incidents`, `incident_updates`, `incident_service_impacts`, `postmortems`, `services`, `monitors`, `check_results`, `uptime_rollups`, `uptime_rollup_progress`, `maintenance` and `maintenance_services`. The `incident` module reads `ai_drafts`. Each story adds the tables it reads to `foreign-table-allowlist.spec.ts` before it reads them.
+>
+> **Tests never pay.** Every test uses the fake provider of story 7.1. The only real call is `pnpm run ai:check`, which a person starts by hand. CI holds no key. From story 7.3 on, a test that makes AI calls also counts them on a day of its own, new in every run, so test files that run at the same time do not use up each other's limits, or the developer's.
+>
+> **The worker.** The AI pass is a fourth worker loop (ARCHITECTURE 5.7, 6.0). A test runs it scoped to its own organizations (`{ orgIds }`), never unscoped (AGENTS.md).
+>
+> **No end-to-end story.** ROADMAP's AI lines ask for unit, adapter and data-access tests, and none of them asks for E2E. Epic 8 closes the full test suite (NFR28).
+
+### Story 7.1: Reach the AI provider through our own port
+
+As the `ai` module,
+I want one interface of our own for AI calls, with an Azure AI Foundry adapter behind it,
+So that every AI feature is built and tested without Azure, and the provider can be swapped without touching a feature.
+
+**Actor:** system — the `ai` module; and the owner, who starts the one real call by hand
+**Satisfies:** FR25 verification — "Unit tests inject a fake provider; adapter tests cover Foundry request/response mapping"; AI.md 2.0, 2.2 and 2.3; ARCHITECTURE 5.7 ("Only the api and the worker switch the real provider on")
+**Files:**
+- `src/modules/ai/domain/llm-provider.port.ts`;
+- `src/modules/ai/infrastructure/azure-ai-foundry-provider.ts` and `unavailable-provider.ts`;
+- `src/modules/ai/index.ts`, `src/server/di/index.ts` (registers `llmProvider` by hand, as it does `emailSender`), `src/server/build-app.ts` (an option beside `listen`, off by default), `src/api.ts`, `src/worker.ts`;
+- `src/config/ai-env.ts`, composed by `src/config/env.ts` (the three `AZURE_AI_FOUNDRY_*` settings, and `AI_CALL_TIMEOUT_MS`, default 45,000), `.env.example`, `docker-compose.yml`, `docker-compose.backplane.yml`, `src/config/compose-shared-settings.spec.ts`;
+- `src/shared/exceptions/exceptions.ts` (a 503, which does not exist yet);
+- `src/shared/testing/llm.ts` (the fake provider);
+- a helper in `src/shared/testing/` that gives a child process an empty endpoint and key, used by `worker-process.ts` and by the suites that start `src/index.ts` themselves;
+- `src/ai-check.ts` and `package.json` (`ai:check`).
+
+**Verification layer:** unit (the settings, and the adapter against a stub HTTP server on the same machine), and one real call by hand
+
+**Acceptance Criteria:**
+
+**Given** code that depends on the port
+**When** a test gives it the fake provider
+**Then** it runs without Azure, a key or a network
+**And** the fake provider keeps every request it was given, so a test can say what would have left the server
+
+**Given** a request for structured output
+**When** the adapter sends it
+**Then** it makes one `POST` to `<endpoint>/openai/v1/chat/completions`, with the key as a bearer token
+**And** the body holds `model` (the deployment), `messages`, `response_format` and `max_completion_tokens`, and nothing else, even when the request gives a `temperature`
+
+**Given** an answer that carries `reasoning_content` beside its `content`
+**When** the adapter maps it
+**Then** the parsed content, the token counts and the request id come back, and the reasoning is nowhere in the result
+
+**Given** each failure that AI.md 2.3 names, a network error, and a `signal` that ends the call
+**When** it happens
+**Then** the adapter throws one kind of error, which says what failed and holds the HTTP status, the provider's error code and the request id, and nothing else from the provider
+**And** the provider was called exactly once, and the target of a redirect received nothing
+
+**Given** a provider whose error text repeats the prompt and the key
+**When** the failure is logged as the api and the worker log one
+**Then** neither is in the error, in its `cause` or in the log
+
+**Given** a `.env` without the settings, or with empty ones
+**When** the api and the worker start
+**Then** both start, and a call throws the new 503 exception, "AI assistance is not available"
+**And** a key without an endpoint, an endpoint without a key, and an endpoint that is not `https` each stop them from starting, with an error that names the variable and never its value
+**And** `pnpm run test` passes with `.env` moved aside
+
+**Given** a `.env` that holds an endpoint and a key
+**When** an app is built without asking for the real provider, as every test builds one
+**Then** it holds the unavailable provider, and only `src/api.ts` and `src/worker.ts` ask for the real one
+**And** an api or a worker that a test starts in a process of its own holds no key either, which a test proves with a made-up one in the environment, and a spec fails on a test that starts one without the helper
+**And** the backplane stack gives its `api` and `worker` empty values, whatever `.env` holds
+
+**Given** the owner's endpoint and key in `.env`
+**When** the owner runs `pnpm run ai:check`
+**Then** it makes exactly one real call, about an incident made up in the code, and prints the deployment, the seconds it took, the tokens in and out, and whether the answer had the shape that was asked for
+**And** it prints neither the key nor the endpoint
+**And** without the settings it names the missing ones and ends with an error
+**And** no test and no CI job runs it
+
+**Given** the owner's run
+**When** the story is finished
+**Then** the spec records its date, seconds and tokens, and AI.md 2.0 and the 45 seconds of ARCHITECTURE 5.7 are confirmed, or corrected with the owner
+**And** no other story of this epic begins before that (decision D9)
+
+**Given** each promise above
+**When** it is broken on purpose, for example by adding a retry or following a redirect
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.2: Switch AI on for an organization
+
+As a member of an organization,
+I want to switch AI assistance on or off for it, and to see whether it is on,
+So that our texts go to the AI provider only because one of us chose it.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** decisions D2 and D5; DOMAIN AiSettings; AI.md 4.4 ("What leaves the server"); ARCHITECTURE 7.1. No ROADMAP line, as surfaced above
+**Files:**
+- `db/migrations/*_create_ai_settings.sql`;
+- `src/modules/ai/commands/update-ai-settings/` and `src/modules/ai/queries/get-ai-settings/` (REST route, resolver, SDL and handler each);
+- `src/modules/ai/database/ai-settings.repository.ts`, `src/modules/ai/dtos/`;
+- `foreign-table-allowlist.spec.ts` (the `ai` module and the table it owns).
+
+**Verification layer:** integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** the migration
+**When** it runs
+**Then** `ai_settings` matches DOMAIN, including the `CHECK` that the digest is on only while AI is on, with RLS enabled and `FORCE`d and the standard policy on `org_id`, and `tenant-rls-coverage.integration.test.ts` passes
+
+**Given** an organization that never touched the settings
+**When** a member reads them with `GET /api/v1/ai/settings` or the `aiSettings` query
+**Then** AI and the weekly digest are both off
+**And** `available` says whether this server has an AI provider at all
+
+**Given** AI that is off
+**When** a member sends `PATCH /api/v1/ai/settings` or `updateAiSettings` with `enabled: true`
+**Then** it is on, and the settings say who switched it on and when
+**And** sending the same again changes neither the person nor the time
+
+**Given** AI that is off
+**When** a member switches only the weekly digest on
+**Then** the answer is 409, and nothing changes
+**And** switching both on in one request works
+
+**Given** AI and the weekly digest, both on
+**When** a member switches AI off, and later on again
+**Then** both go off at once, and the digest stays off until someone switches it on again
+
+**Given** one member switching AI off while another switches the digest on
+**When** both requests run at the same time
+**Then** the digest is never on while AI is off, and the loser gets the 409 rather than a database error, which a concurrency test proves
+
+**Given** the operation that switches AI on
+**When** someone reads its description in Swagger or in the GraphQL schema
+**Then** it says that WatchDog sends texts to Microsoft Azure whenever a member uses AI, and every Monday while the weekly digest is on
+**And** it names them: incident titles and timeline texts, the internal notes among them for a postmortem; service names and states; maintenance windows; check counts and error codes; and what members type as a note or a question
+
+**Given** a member of another organization, or a request without a session
+**When** either tries to read or change the settings
+**Then** the first reaches only their own organization's, and the second gets a 401
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.3: One gate for every AI call
+
+As the operator of a WatchDog server,
+I want every AI call checked, cleaned, counted and logged in one place,
+So that my bill has a ceiling, and no secret leaves the server or enters a log by accident.
+
+**Actor:** system — the call gate of the `ai` module
+**Satisfies:** decision D6; ARCHITECTURE 5.7 (one gate, the limits, what the logs hold, shutdown); AI.md 4.4; DOMAIN AiUsage. No ROADMAP line, as surfaced above
+**Files:**
+- `db/migrations/*_create_ai_usage.sql`;
+- `src/modules/ai/application/ai-call-gate.service.ts` (a new folder, because the gate belongs to no single slice);
+- `src/modules/ai/domain/clean-prompt-text.ts`, `src/modules/ai/domain/ai.errors.ts`;
+- `src/modules/ai/database/ai-usage.repository.ts`;
+- `src/shared/db/tenant-transaction.ts` (says whether a tenant transaction is open);
+- `src/server/di/index.ts` (a clock that a test can replace), `src/shared/testing/clock.ts`;
+- `src/config/ai-env.ts` (`AI_DAILY_CALLS_PER_PERSON` 20, `AI_DAILY_CALLS_PER_ORGANIZATION` 40, `AI_DAILY_CALLS_TOTAL` 100, each at least 1), `.env.example`, `docker-compose.yml`, `src/config/compose-shared-settings.spec.ts`;
+- `src/server/index.ts` (a `preClose` hook that ends waiting calls);
+- `foreign-table-allowlist.spec.ts` (`ai` owns `ai_usage`).
+
+**Verification layer:** unit (the cleaning, the size limits, the settings, the only-caller check), integration (counting, concurrency, logs, shutdown, all with the fake provider)
+
+**Acceptance Criteria:**
+
+**Given** the migration
+**When** it runs
+**Then** `ai_usage` matches DOMAIN: no `org_id`, no row-level security, and a comment in the file that says why
+
+**Given** a server without an AI endpoint and key, or an organization that has not switched AI on
+**When** a call is asked for
+**Then** the first throws the 503 exception and the second the 409, nothing is counted, and the provider is not called
+**And** an organization that switches AI off is refused from its next call on
+
+**Given** a call below all three limits
+**When** the gate lets it through
+**Then** the person's, the organization's and the server's counts for the UTC day each go up by one, and are committed before the provider is called
+**And** no database transaction is open while the call waits
+
+**Given** a prompt of more than 40,000 bytes, counted as UTF-8 and not as characters; a request for more than 8,000 output tokens; and a call from inside `withTenantTransaction`
+**When** each reaches the gate, whoever asks
+**Then** it is refused as a fault of ours, with a 500 and a log line at `error`, nothing is counted, and the provider is not called
+
+**Given** each of the three limits, reached
+**When** one more call is asked for
+**Then** it answers 429 with a message that names that limit and midnight UTC, and carries the seconds until then
+**And** no count changes, and the provider is not called
+**And** a call on the next UTC day is let through
+
+**Given** one call left, and several asked for at the same moment
+**When** they run
+**Then** exactly one reaches the provider, which a concurrency test proves for each of the three limits
+
+**Given** a call that fails, or that takes longer than `AI_CALL_TIMEOUT_MS`
+**When** the gate answers
+**Then** the answer is the 503 exception, the call stays counted, and the provider was called once
+
+**Given** texts that hold an email address, a URL with a password in it, a bearer token, or a string that looks like a key
+**When** the gate sends them
+**Then** the fake provider received a placeholder in place of each
+
+**Given** a call that succeeds, one that fails, one that times out and one that a limit refuses
+**When** the log is read at its most detailed level
+**Then** each call that was sent has one line with the fields ARCHITECTURE 5.7 names
+**And** no line holds the prompt, the answer, the key or the provider's error text
+
+**Given** an api that is told to stop while one call waits and another is about to be sent
+**When** it closes
+**Then** the first ends at once, the second is never sent, both throw the 503 exception, and the app is closed well within the 10 seconds Docker allows
+
+**Given** a limit set in `.env`
+**When** the api and the worker start, from Compose as well
+**Then** both use it
+**And** a limit that is zero or not a whole number stops them from starting, with an error that names the variable, and so does an empty one outside Compose, which puts the default in its place
+**And** `docker-compose.yml` gives both the same defaults as the code, which a spec compares
+
+**Given** test files that run at the same time against one database
+**When** they count calls
+**Then** each counts on a day of its own, new in every run and always in the future, because the gate takes the day from a clock in the container
+**And** no request can choose the day
+
+**Given** a file anywhere in `src`, other than the gate, the wiring and `src/ai-check.ts`, that uses the provider
+**When** the unit tests run
+**Then** a spec fails and names the file
+
+**Given** each promise above
+**When** it is broken on purpose, for example by reading a count before writing it
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.4: Draft an incident update
+
+As a member who is handling an incident,
+I want a draft of the next update for our customers,
+So that I can tell them quickly what is happening, in words I only have to check.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR22 — "AI can draft incident updates… All outputs require human approval", verified by "Unit tests mock the provider port and assert draft-only outputs"; AI.md 3 and 3.1; DOMAIN AiDraft; ARCHITECTURE 5.7 (one AI call per GraphQL operation, what a caller is told)
+**Files:**
+- `db/migrations/*_create_ai_drafts.sql`;
+- `src/modules/ai/commands/draft-incident-update/` (handler, prompt, schema, route, resolver, SDL);
+- `src/modules/ai/database/ai-draft.repository.ts` and `incident-context.repository.ts`;
+- `src/modules/ai/dtos/`, `src/shared/events/ai.events.ts`;
+- `src/server/graphql-ai-call-limit.ts` and `src/server/index.ts` (the validation rule);
+- `src/server/plugins/error-handler.ts` (`Retry-After` on the AI limit);
+- `foreign-table-allowlist.spec.ts` (`ai` owns `ai_drafts`, and reads `incidents`, `incident_updates`, `incident_service_impacts`, `services`, `monitors`, `check_results`).
+
+**Verification layer:** unit (the prompt, the checks on the answer, the GraphQL rule), integration (REST and GraphQL with the fake provider)
+
+**Acceptance Criteria:**
+
+**Given** the migration
+**When** it runs
+**Then** `ai_drafts` matches DOMAIN, including both `CHECK`s on `kind`, the tenant-aware key to `incidents` and the unique key on `(id, incident_id, org_id)`, with RLS enabled and `FORCE`d and the standard policy
+**And** `watchdog_app` cannot `UPDATE` a draft, which an integration test proves
+
+**Given** an incident of the member's organization, in any status
+**When** the member sends `POST /api/v1/ai/incident-update-drafts` or `draftIncidentUpdate` with the incident, and optionally the status the text is for and a note
+**Then** the answer holds a stored draft: its id, a message, the status and the caveats
+**And** the row says who asked, which deployment wrote it, with how many tokens, and from which stored rows
+**And** `ai.incident_update_drafted` is emitted once, after the commit, with ids only
+
+**Given** a draft that was just written
+**When** the incident, its timeline, its services and the owed emails are read
+**Then** none of them changed, and no `incident.*` event was emitted
+
+**Given** an incident with public entries, notes from its time as a draft, authors, and a monitor whose last error text came from the checked server
+**And** a dismissed draft, with a text on its dismissal and a note after it
+**When** a draft is asked for either
+**Then** the fake provider received what AI.md 3.1 lists for an update, without the services to choose from, which story 7.5 adds
+**And** at most the 20 latest entries, all of them entries that `publicTimelineEntry` allows
+**And** none of these: a note or a dismissal that the public page never shows, the error text, the monitor's target, a user's name, id or email address, the organization's name
+
+**Given** two requests with different incidents, notes and organizations
+**When** both prompts are built
+**Then** the system message is the same text in both
+**And** every text that is stored or typed stands in the user message, marked as data
+
+**Given** entries that together do not fit in 40,000 bytes
+**When** the prompt is built
+**Then** the oldest are left out until it fits, and a caveat says how many
+**And** entries full of short email addresses, which the cleaning makes longer, still fit
+
+**Given** an incident that affects a service the public page does not show
+**When** the drafted message names that service
+**Then** the draft carries a caveat that says so
+
+**Given** an answer whose message is longer than 4,000 characters, or that does not match the shape
+**When** it arrives
+**Then** the answer is 503, and no draft is stored
+
+**Given** an unknown incident or one of another organization, a note of more than 2,000 characters, or an unknown status
+**When** a draft is asked for over REST or GraphQL
+**Then** the first gets a 404 and the others a 400, before anything is counted
+
+**Given** AI that is unavailable, switched off or at a limit
+**When** a draft is asked for
+**Then** REST and GraphQL give the answer of ARCHITECTURE 5.7's table with the same message, and REST adds `Retry-After` at a limit
+**And** a request that waits when the api is told to stop gets a 503
+**And** posting, editing and moving the incident still work
+
+**Given** a GraphQL operation that holds two AI mutations, by alias, by fragment or as two different ones
+**When** it is sent
+**Then** it is refused before either runs, and nothing is counted
+**And** a spec fails when a mutation that uses the gate is missing from the rule
+
+**Given** a client that closes its connection while the call waits
+**When** the provider answers
+**Then** the draft is still stored
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.5: Suggest the impact and the affected services
+
+As a member who is handling an incident,
+I want the draft to come with a suggested impact and suggested services,
+So that I notice what I have not set yet.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR22 — "suggest impact/affected services", with the same verification line as 7.4; AI.md 3.1
+**Files:** `src/modules/ai/commands/draft-incident-update/` (the prompt and the checks on the answer), `src/modules/ai/database/incident-context.repository.ts`, `src/modules/ai/dtos/`
+**Verification layer:** unit (the prompt, the checks on the answer), integration
+
+**Acceptance Criteria:**
+
+**Given** a request for an incident update
+**When** the draft is written
+**Then** the same single call also returns a suggested impact with its reason, or none, and suggested services, each with a confidence and a reason
+
+**Given** the organization's services
+**When** the prompt is built
+**Then** it lists the live ones with their status, whether the public page shows them, and their monitors' type, state, consecutive failures and last error code
+**And** it lists no archived service that the incident does not affect, and none of another organization
+
+**Given** a service that the public page does not show and the incident does not affect, and an archived one that it does
+**When** the drafted message names either, in any letter case
+**Then** the draft carries story 7.4's caveat, with the service's name
+
+**Given** an answer that suggests a service that was not in the prompt, or one the incident already affects, or the same one twice
+**When** the draft is stored
+**Then** the first two are dropped, and the third is kept once
+
+**Given** a stored draft with suggestions
+**When** the incident is read
+**Then** its impact and its services are what they were, and only the ordinary edit (`PATCH /api/v1/incidents/:id`, `updateIncident`) changes them
+
+**Given** more services than fit in 40,000 bytes
+**When** the prompt is built
+**Then** the services the incident affects and those with failing monitors stay, the others are left out until it fits, and a caveat says how many
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.6: Post a drafted update
+
+As a member who is handling an incident,
+I want to post a drafted update in the words I approve,
+So that customers read only what a person approved, and we can see later who that was.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR22 — "All outputs require human approval"; DOMAIN IncidentUpdate (`ai_draft_id`, the approval record); ARCHITECTURE 5.7 ("From a draft to the real thing")
+**Files:**
+- `db/migrations/*_add_ai_draft_id_to_incident_updates.sql`;
+- `src/modules/incident/commands/post-incident-update/` and `src/modules/incident/commands/transition-incident/` (schema, SDL, route, resolver, handler);
+- `src/modules/incident/database/incident.repository.ts` (`appendUpdate`, and a read of the draft);
+- `src/modules/incident/domain/incident.errors.ts`;
+- `foreign-table-allowlist.spec.ts` (`incident` reads `ai_drafts`).
+
+**Verification layer:** integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** the migration
+**When** it runs
+**Then** `incident_updates.ai_draft_id` matches DOMAIN: nullable, unique where set, with a foreign key over the draft, the incident and the organization together
+**And** `watchdog_app` may insert the column, and still can neither `UPDATE` nor `DELETE` an entry
+
+**Given** a drafted update
+**When** a member posts an update, or moves the incident, with the text they approve and `aiDraftId`
+**Then** the entry holds the text as they sent it, the member, and the draft's id
+**And** events and emails are those of any other update or move, once each
+
+**Given** an update or a move with `aiDraftId`, whose message is missing, `null`, empty or only spaces
+**When** it is sent over REST or GraphQL
+**Then** it is refused with a 400, and nothing is written or moved: a default text must never pass as an approved draft
+
+**Given** a command that names a draft but no person, which no route can send
+**When** it runs
+**Then** it is refused, so nothing in the worker can accept a draft
+
+**Given** the same draft accepted twice, one after the other or at the same moment
+**When** both requests finish
+**Then** one entry exists, and the other request got a 409 and caused no event and no email
+
+**Given** a draft that is unknown, one of another organization, one that is deleted between the check and the write, one written for another incident, and one of another kind
+**When** each is accepted
+**Then** the first three answer 404 and the other two 409, never a database error, and nothing is written or moved
+
+**Given** a request without `aiDraftId`
+**When** an update is posted or the incident is moved
+**Then** both work exactly as before, and their existing tests pass unchanged
+
+**Given** an accepted draft
+**When** its row is read
+**Then** it still holds what the AI wrote, whatever the member changed before posting
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.7: Draft a postmortem
+
+As a member of the team that resolved an incident,
+I want a draft postmortem from what WatchDog recorded,
+So that the report starts from the facts and not from an empty page.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR22 — "draft postmortems", with the same verification line as 7.4; AI.md 3.1
+**Files:**
+- `src/shared/domain/postmortem-content.ts` (the shape that this module drafts and the `incident` module saves);
+- `src/modules/ai/commands/draft-postmortem/` (handler, prompt, schema, route, resolver, SDL);
+- `src/modules/ai/database/incident-context.repository.ts`, `src/modules/ai/dtos/`, `src/shared/events/ai.events.ts`;
+- `src/server/graphql-ai-call-limit.ts` (adds the mutation).
+
+**Verification layer:** unit (the prompt, the timeline check), integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** a resolved incident
+**When** a member sends `POST /api/v1/ai/postmortem-drafts` or `draftPostmortem`
+**Then** a draft of kind `postmortem` is stored and returned, in AI.md 3.1's shape
+**And** `ai.postmortem_drafted` is emitted once, after the commit, with ids only
+**And** no postmortem is saved, and the incident is unchanged
+
+**Given** an incident that is not resolved, and a draft that was dismissed
+**When** a postmortem draft is asked for
+**Then** the answer is 409, nothing is counted, and the provider is not called
+
+**Given** the incident's history
+**When** the prompt is built
+**Then** it holds what AI.md 3.1 lists for a postmortem, internal notes included, and failed checks only as counts by error code
+**And** it holds nothing that AI.md 4.4 never sends, such as an author, an error text, a target or the organization's name
+**And** its instructions are the same text for every incident, ask for no root cause unless an entry states one, and name the limits on lines and follow-ups
+
+**Given** an incident older than the raw check results
+**When** a draft is asked for
+**Then** a caveat says that its checks are no longer stored
+
+**Given** an answer whose timeline gives a wrong time for a cited entry, cites an unknown entry, or cites none
+**When** the draft is stored
+**Then** the first line has the entry's own time, and the other two are dropped with a caveat
+
+**Given** the shared shape
+**When** content holds a text of more than 4,000 characters, more than 50 timeline lines or more than 20 follow-ups
+**Then** the shape refuses it
+**And** of an answer with too many lines the draft keeps the first ones, with a caveat, so a long incident still gets its draft
+
+**Given** a GraphQL operation that holds `draftPostmortem` and another AI mutation
+**When** it is sent
+**Then** it is refused, as in story 7.4
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.8: Save and read a postmortem
+
+As a member of the team that resolved an incident,
+I want to save the approved postmortem with its incident, and to read it later,
+So that everyone in the organization can learn from it.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR22 — "All outputs require human approval"; decision D3; DOMAIN Postmortem; ARCHITECTURE 5.7 ("From a draft to the real thing")
+**Files:**
+- `db/migrations/*_create_postmortems.sql`;
+- `src/modules/incident/commands/save-postmortem/` and `src/modules/incident/queries/get-postmortem/` (REST route, resolver, SDL and handler each);
+- `src/modules/incident/database/postmortem.repository.ts`, `src/modules/incident/dtos/`;
+- `foreign-table-allowlist.spec.ts` (`incident` owns `postmortems`).
+
+**Verification layer:** integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** the migration
+**When** it runs
+**Then** `postmortems` matches DOMAIN, with tenant-aware keys to `incidents` and `ai_drafts`, and with RLS enabled and `FORCE`d and the standard policy
+**And** `watchdog_app` can neither `UPDATE` nor `DELETE` a version
+
+**Given** a resolved incident
+**When** a member sends `POST /api/v1/incidents/:id/postmortem` or `savePostmortem` with the content, and optionally `aiDraftId`
+**Then** a version is stored with the content as sent, the member and the draft's id
+**And** `GET /api/v1/incidents/:id/postmortem` and the `postmortem` query return it to every member of the organization
+
+**Given** a saved postmortem
+**When** a member saves it again with changes
+**Then** reads return the new version, and the old one is still stored
+
+**Given** an incident that is not resolved, a draft that was dismissed, and an incident that is unknown or of another organization
+**When** a postmortem is saved for it
+**Then** the first two answer 409 and the others 404
+**And** reading the postmortem of an incident that has none answers 404
+
+**Given** a draft that was used before or is used at the same moment, that is of another incident or kind, or that is deleted between the check and the write
+**When** it is given as `aiDraftId`
+**Then** the answers are those of story 7.6
+**And** a command that names a draft but no person is refused
+
+**Given** a saved postmortem
+**When** the public page, its live stream, the feed and the owed emails are read
+**Then** none of them changed, and no event was emitted
+
+**Given** content that does not match the shape, or that cites an entry of another incident
+**When** it is sent over REST or GraphQL
+**Then** both refuse it with a 400
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.9: Read AI drafts again
+
+As a member of an organization,
+I want to find our AI drafts again, and to see what became of each,
+So that no draft we paid for is lost, and we can see who approved which text.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** decision D8 ("with who approved it"); ROADMAP's GraphQL line — "including the reads a client needs to reopen everything it can edit"; DOMAIN AiDraft
+**Files:** `src/modules/ai/queries/list-ai-drafts/` and `src/modules/ai/queries/get-ai-draft/` (REST route, resolver, SDL and handler each), `src/modules/ai/database/ai-draft.repository.ts`, `src/modules/ai/dtos/`, `foreign-table-allowlist.spec.ts` (`postmortems`)
+**Verification layer:** integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** an organization's drafts
+**When** a member reads `GET /api/v1/ai/drafts` or `aiDrafts`
+**Then** the newest come first, at most 50 unless `limit` asks for up to 100, with rows of the same time ordered by id
+**And** `kind` and `incidentId` narrow the list
+
+**Given** a draft of either kind
+**When** a member reads `GET /api/v1/ai/drafts/:id` or `aiDraft`
+**Then** the answer holds its content in that kind's shape, who asked for it, and when
+
+**Given** a draft that became an incident update, and one that became a postmortem
+**When** either is read
+**Then** `acceptedAs` names what it became, who approved it and when, and is null for a draft nobody accepted
+
+**Given** a draft of another organization
+**When** it is asked for by id or through a list
+**Then** the first answers 404, and the list does not hold it
+
+**Given** a server without an AI provider, or an organization that switched AI off
+**When** a member reads the drafts
+**Then** they are still there
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.10: Ask about uptime
+
+As a member of an organization,
+I want to ask about uptime in plain language,
+So that I get a figure I can trust without building a report.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR23 verification — "Tests assert structured query intent, scoped data access, and response shape"; AI.md 3.2 and 4.3
+**Files:**
+- `src/modules/ai/commands/answer-question/` (handler, prompt, schema, route, resolver, SDL);
+- `src/modules/ai/domain/nl-query-intent.ts` (the shape and its rules) and `nl-query-answer.ts` (writes the sentences);
+- `src/modules/ai/database/uptime-search.repository.ts`, `src/modules/ai/dtos/`, `src/shared/events/ai.events.ts`;
+- `src/server/graphql-ai-call-limit.ts` (adds the mutation);
+- `foreign-table-allowlist.spec.ts` (`uptime_rollups`).
+
+**Verification layer:** unit (the intent's rules, the sentences), integration (the search under RLS, REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** services with daily rollups
+**When** a member asks "What was the uptime for the API service over the last 90 days?" with `POST /api/v1/ai/questions` or `askQuestion`, and the model returns the matching intent
+**Then** the answer states the uptime and the period, and `sources` holds each service it came from, with its checks, failed checks and ratio as the rollups have them
+**And** the answer has AI.md 3.2's shape, and `ai.nl_query_answered` is emitted with ids only
+
+**Given** any question
+**When** it is sent to the model
+**Then** the fake provider received the question, today's UTC date and the fixed instructions, and nothing that is stored in WatchDog
+**And** the question stands in the user message, marked as data, and the system message is the same for every question
+
+**Given** a model that adds an answer, a number or a service name of its own
+**When** WatchDog answers
+**Then** none of it is in the answer, its `intent` included: a name that matches no service is repeated only if the question contains it
+
+**Given** two organizations with a service of the same name
+**When** a member of one asks about it
+**Then** the answer holds only their own organization's rows, whatever the question or the intent says about the other
+
+**Given** hostile intents: an unknown kind, more than 10 names, a blank name, a date that is not one, SQL as a name, `%` or `_` as a name, another organization's id in place of a name
+**When** WatchDog handles them
+**Then** the first four are refused as unusable, and the others are treated as plain names that match nothing
+
+**Given** the rules of AI.md 3.2 on services, dates, rows and missing data
+**When** a name matches several services, one, none or an archived one; one date or both are missing, reversed, in the future or more than 400 days apart; more than 50 services match; or a service has no checks in the period
+**Then** each gives what those rules say, and a service without checks is never given as 100%
+
+**Given** a question that needs the moment a status changed, one that no search fits, and one about incidents or maintenance, which story 7.11 adds
+**When** each is answered
+**Then** the first carries the caveat that WatchDog does not record it, and the others say what can be asked
+
+**Given** a question and its answer
+**When** the database and the log are searched for their text
+**Then** neither holds it, and the search ran in a read-only transaction
+
+**Given** a question of more than 500 characters, or an empty one
+**When** it is sent over REST or GraphQL
+**Then** both refuse it with a 400, before anything is counted
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.11: Ask about incidents and maintenance
+
+As a member of an organization,
+I want to ask about incidents and maintenance in plain language,
+So that I find past and planned events without searching lists.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR23, with the same verification line as 7.10; decision D7; AI.md 3.2
+**Files:** `src/modules/ai/commands/answer-question/`, `src/modules/ai/domain/nl-query-intent.ts` and `nl-query-answer.ts`, `src/modules/ai/database/incident-search.repository.ts` and `maintenance-search.repository.ts`, `foreign-table-allowlist.spec.ts` (`maintenance`, `maintenance_services`)
+**Verification layer:** unit (the intent's rules, the sentences), integration (both searches under RLS)
+
+**Acceptance Criteria:**
+
+**Given** incidents of several services, impacts and statuses
+**When** a member asks "Show incidents affecting checkout in the last 30 days", and the model returns the matching intent
+**Then** the answer counts them, and `sources` holds each incident that was open in the period, newest first, with its status, impact, start and end
+
+**Given** a draft that a monitor opened, and one that was dismissed
+**When** incidents are asked for
+**Then** neither is in the answer or in its count
+
+**Given** a planned window
+**When** a member asks "What maintenance is planned for next week?"
+**Then** the answer names it, with its planned times and status
+**And** without dates, the last 90 and the next 90 days are searched
+
+**Given** the rules that story 7.10 built for services, dates, rows, scope and caveats
+**When** either search runs
+**Then** the same rules hold, and a test covers each for both searches
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.12: Draft a weekly digest on request
+
+As a member of an organization,
+I want a summary of one of our weeks,
+So that I can see what happened without reading every incident and chart.
+
+**Actor:** human — a signed-in member of the organization
+**Satisfies:** FR24 verification — "Tests assert digest generation from scoped events/rollups and no autonomous publishing"; decisions D1 and D2; AI.md 3.3
+**Files:**
+- `src/modules/ai/commands/draft-weekly-digest/` (handler, prompt, schema, route, resolver, SDL);
+- `src/modules/ai/domain/digest-week.ts` (UTC weeks, and when the uptime of one is complete);
+- `src/modules/ai/database/week-history.repository.ts`, `src/modules/ai/dtos/` (the reads of story 7.9 show the new kind), `src/shared/events/ai.events.ts`;
+- `src/server/graphql-ai-call-limit.ts` (adds the mutation);
+- `foreign-table-allowlist.spec.ts` (`uptime_rollup_progress`).
+
+**Verification layer:** unit (the week's bounds, the prompt), integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** a week with an incident, a maintenance window and failed checks
+**When** a member sends `POST /api/v1/ai/weekly-digest-drafts` or `draftWeeklyDigest`, with the week's Monday or without a date for the latest week that ended
+**Then** a draft of kind `weekly_digest` is stored and returned, in AI.md 3.3's shape, and story 7.9's reads show it
+**And** `ai.weekly_digest_drafted` is emitted once, after the commit, with ids only
+
+**Given** a model that returns lists or numbers of its own
+**When** the digest is stored
+**Then** its incidents, maintenance and uptime are WatchDog's own rows, and only the sentences are the model's
+
+**Given** the prompt of a digest
+**When** the fake provider receives it
+**Then** it holds what AI.md 3.3 lists, nothing that 4.4 never sends, and the same instructions for every organization
+
+**Given** the bounds of a week, Monday 00:00 to the next Monday 00:00 in UTC
+**When** an incident began before it and was still open in it, a window overlaps its end, or the database session uses another time zone
+**Then** the first two are in the digest, and the third changes nothing
+
+**Given** a week in which nothing happened, and one that holds only a monitor's draft and a dismissed draft
+**When** a digest is asked for
+**Then** the answer to both is 409 and says so, nothing is counted, and the provider is not called
+**And** beside other events, neither draft is in the prompt or in the digest
+
+**Given** a week whose uptime is not complete yet, by ARCHITECTURE 5.7's rule, and one whose daily uptime was deleted by a short `ROLLUP_RETENTION_DAYS`
+**When** a digest is asked for
+**Then** the answer is 409 and says which it is, never that nothing happened; nothing is counted, and the provider is not called
+
+**Given** a date that is not a Monday, a week that has not ended, or one that began more than 400 days ago
+**When** a digest is asked for over REST or GraphQL
+**Then** both refuse it with a 400
+
+**Given** two organizations
+**When** one of them asks for a digest
+**Then** neither the prompt nor the digest holds anything of the other
+
+**Given** a stored digest
+**When** the owed emails, Mailpit, the public page and the feed are read
+**Then** none of them holds or announces it
+
+**Given** more than 50 incidents, windows or services with failed checks, or more than 40,000 bytes
+**When** the digest is written
+**Then** each list holds at most 50, the least affected are left out of the prompt first, and a caveat gives the full numbers
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.13: Write the weekly digest on Mondays
+
+As a member of an organization that switched the weekly digest on,
+I want last week's digest to be there on Monday,
+So that the week starts with an overview nobody had to ask for.
+
+**Actor:** system — the worker's AI pass
+**Satisfies:** FR24, with the same verification line as 7.12; decisions D2 and D4; ARCHITECTURE 5.7 ("The Monday digest", "Shutdown") and 6.0; DOMAIN AiDigestProgress
+**Files:**
+- `db/migrations/*_create_ai_digest_progress.sql`;
+- `src/modules/ai/commands/write-due-weekly-digest/`, `src/modules/ai/database/ai-digest-progress.repository.ts`;
+- `src/modules/ai/application/ai-call-gate.service.ts` (the worker's own count, and the try that is recorded with it);
+- `src/worker.ts` (a fourth loop), `src/config/ai-env.ts` (`AI_PASS_INTERVAL_MS`, default 60,000), `src/config/worker-intervals.ts`, `.env.example`, `docker-compose.yml`, `docker-compose.backplane.yml`;
+- `src/shared/testing/worker-process.ts` (a fake provider for the shutdown test), and the worker suites that set short intervals;
+- `foreign-table-allowlist.spec.ts` (`ai` owns `ai_digest_progress`).
+
+**Verification layer:** unit (when a digest is due, the settings' rules), integration (scoped passes with the fake provider)
+
+**Acceptance Criteria:**
+
+**Given** the migration
+**When** it runs
+**Then** `ai_digest_progress` matches DOMAIN, with RLS enabled and `FORCE`d and the standard policy
+
+**Given** an organization with the digest on, and a week that ended after that and whose uptime is complete
+**When** the AI pass runs, and then runs again
+**Then** exactly one digest of that week is stored, with no person as its requester, and the provider was called once
+**And** the worker's, the organization's and the server's counts each went up by one, and no person's
+**And** `ai.weekly_digest_drafted` is emitted once, and nothing is emailed
+**And** a digest of the same week that a member had asked for before changes none of this
+
+**Given** an organization that did not switch the digest on, one that switched it on after the week ended, and one whose uptime is not complete yet, as in the first hour of Monday
+**When** the pass runs
+**Then** none of them gets a digest, and the provider is not called for them
+
+**Given** a week in which nothing happened
+**When** the pass reaches it
+**Then** the week is finished without a call
+
+**Given** two organizations that are due
+**When** one pass runs
+**Then** only the one that has existed longer gets its digest, and the next pass writes the other's
+**And** an organization at its own daily limit does not hold up the one after it
+
+**Given** more organizations than a pass can visit in its 5 seconds
+**When** passes run
+**Then** each stops in time and starts no call after that, the next one goes on where it stopped, and together they reach every organization
+
+**Given** a provider that fails, a worker that dies during the call, and a prompt that cannot be built
+**When** later passes run
+**Then** each was one try, the second comes at least an hour later and the third at least a day after that, and after the third the week is finished and logged at `error`
+**And** a call that a limit refused left no try, however often it was refused
+**And** when the provider's content filter refused the prompt or the answer, the prompt is not sent again: its week is finished at once, and logged at `error`
+
+**Given** a digest that was written, and a failure while its week is marked as finished
+**When** the pass ends
+**Then** neither is stored, because both are one transaction, so a digest that exists is never written again
+
+**Given** a worker that has used its half of the day's calls
+**When** the pass runs
+**Then** it makes no call, and a person's request still goes through
+**And** as many calls made by people do not stop the digests
+**And** a week that ends without a digest, because the next one is due, is logged at `warn` with the organization's id
+
+**Given** AI and the digest switched on
+**When** a monitor fails and opens a draft incident
+**Then** no AI call is made (decision D4)
+
+**Given** a provider that is down for hours
+**When** the passes run
+**Then** each completes and the worker stays healthy
+**And** the loop is in the health record, and boot refuses the intervals that ARCHITECTURE 5.7 rules out
+
+**Given** an endpoint and a key in the environment
+**When** the worker suites run
+**Then** they pass as they do without them, and no process they start holds the key
+
+**Given** a worker that is told to stop during a call
+**When** it shuts down
+**Then** it waits for that call and stores its digest, and starts no other
+
+**Given** two passes at the same moment
+**When** both find the same digest due
+**Then** one call is made, which a concurrency test proves
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
+
+### Story 7.14: Delete old drafts and counts
+
+As the operator of a WatchDog server,
+I want AI drafts that nobody used, and old call counts, deleted after a while,
+So that the database does not keep what nobody needs.
+
+**Actor:** system — the worker's AI pass
+**Satisfies:** decision D8; DOMAIN AiDraft ("Retention") and AiUsage; ARCHITECTURE 4 and 5.7 ("Retention"). No ROADMAP line, as surfaced above
+**Files:** `src/modules/ai/commands/prune-ai-drafts/`, `src/modules/ai/database/ai-draft.repository.ts` and `ai-usage.repository.ts`, `src/worker.ts`, `src/config/ai-env.ts` (`AI_DRAFT_RETENTION_DAYS`, default 90, at least 1), `.env.example`, `docker-compose.yml`
+**Verification layer:** integration (scoped passes)
+
+**Acceptance Criteria:**
+
+**Given** drafts older than `AI_DRAFT_RETENTION_DAYS`: an unused one, a digest, one that became an incident update, and one that became a postmortem
+**When** the AI pass runs
+**Then** the first two are deleted, and the last two stay
+**And** no newer draft is touched
+
+**Given** call counts older than the same number of days, of a person, the worker, an organization and the server
+**When** any pass runs, scoped or not
+**Then** all of them are deleted, because they belong to no organization, and newer ones stay
+**And** age goes by the database's clock, so the days on which other tests count (story 7.3) are never touched
+
+**Given** an old draft that is being accepted while the pass deletes
+**When** both finish
+**Then** the accepted text names a draft that still exists, or accepting it answered 404, as stories 7.6 and 7.8 promise
+**And** the organization's other old drafts are deleted by this pass or a later one, and nothing is logged as an error
+
+**Given** a deletion that fails for one organization
+**When** the pass goes on
+**Then** the failure is logged at `error`, the other organizations are still handled, and a due digest is still written
+
+**Given** more organizations than a pass can visit in its 5 seconds
+**When** passes run
+**Then** each still ends in time, and together they delete the old drafts of every organization
+
+**Given** a server without an AI endpoint and key
+**When** the pass runs
+**Then** old drafts and counts are still deleted
+
+**Given** each promise above
+**When** it is broken on purpose
+**Then** its test fails, and the spec records that it did (Constraint 11)
