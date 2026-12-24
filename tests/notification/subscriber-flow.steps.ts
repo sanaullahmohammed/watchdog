@@ -174,7 +174,7 @@ When(
     assert.equal(mails.length, 1);
     assert.equal(
       mails[0].Subject,
-      `Confirm your subscription to ${this.context.orgName} status updates`,
+      `Confirm your subscription to "${this.context.orgName}" status updates`,
     );
   },
 );

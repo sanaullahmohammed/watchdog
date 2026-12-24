@@ -162,10 +162,7 @@ describe('Story 6.3: subscribe to an organization s status page', () => {
     const [message] = messages;
     assert.equal(
       message.Subject,
-      'Confirm your subscription to Display Name status updates'.replace(
-        'Display Name',
-        `${tag} Display Name`,
-      ),
+      `Confirm your subscription to "${tag} Display Name" status updates`,
     );
     const text = message.Text.replace(/\r\n/g, '\n');
     assert.ok(
