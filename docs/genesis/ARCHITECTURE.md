@@ -515,6 +515,7 @@ Decided 2026-10-06 (DEC-NTF, `docs/bmad/planning-artifacts/sprint-change-proposa
   - The pass runs every `NOTIFICATION_PASS_INTERVAL_MS` (default 30,000). In v1 nothing wakes it early: it only polls.
 - **No lock is held across a send.**
   - A pass claims one due row at a time, the oldest, with `for no key update skip locked` in a short transaction. It leases the row by moving its `next_attempt_at` forward, then commits.
+  - The oldest is the one due first, and of rows due at the same moment the one with the lowest `sequence` (DOMAIN, NotificationDelivery). One pass queues all its rows as due at the same moment, so a subscriber gets those changes in the order they were recorded. An email that had to be retried can still arrive after a later one (decided 2026-12-24, owner).
   - It sends outside any transaction, and records the outcome in a second transaction. So a slow SMTP server never holds a pool connection, and a crash mid-send leaves a lease that expires and is retried, which is the at-least-once rule.
   - Before sending, a pass drops any `pending` delivery whose maintenance window has been deleted, or whose incident or window the public page would now leave off. It reads the text and the affected services in one statement, so an edit cannot fall between the two.
 - **Retry numbers.**

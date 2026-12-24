@@ -332,8 +332,9 @@ export default function publicHistoryRepository() {
      * Every maintenance change past the cursor or inside the overlap. Each of
      * a window's three timestamps is its own change and is filtered on its
      * own, so a window read for one does not bring back the others. A window
-     * deleted before the pass is not here at all. `through` is the latest
-     * timestamp scanned.
+     * deleted before the pass is not here at all. Each window's changes come
+     * together as scheduled, started, completed, which the queue keeps.
+     * `through` is the latest timestamp scanned.
      */
     async scanMaintenanceChanges(
       tx: TenantTransaction,
@@ -356,16 +357,16 @@ export default function publicHistoryRepository() {
         from maintenance m
         cross join lateral (
           values
-            ('maintenance_scheduled', m.created_at),
-            ('maintenance_started', m.started_at),
-            ('maintenance_completed', m.completed_at)
-        ) as k (source_type, recorded_at)
+            ('maintenance_scheduled', 1, m.created_at),
+            ('maintenance_started', 2, m.started_at),
+            ('maintenance_completed', 3, m.completed_at)
+        ) as k (source_type, rank, recorded_at)
         where k.recorded_at > coalesce(
             ${cursor.maintenanceReadAt}::text::timestamptz, '-infinity'
           )
           or k.recorded_at >= ${cursor.readAt}::text::timestamptz
             - make_interval(secs => ${overlapSeconds})
-        order by k.recorded_at asc, m.id asc, k.source_type asc
+        order by m.id asc, k.rank asc
       `;
       return {
         rows: rows.map((row) => ({

@@ -128,6 +128,8 @@ const KEYWORDS = new Set([
   'no',
   'distinct',
   'default',
+  // A function over its own arguments, which reads no table.
+  'unnest',
 ]);
 
 /** Table names a piece of SQL reads or writes. */
