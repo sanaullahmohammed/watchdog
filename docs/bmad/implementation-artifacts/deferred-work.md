@@ -478,10 +478,6 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
   evidence: Story 6.9 Review Triage Log #27 named the general gap, and close-out PR 4 pinned only the two retention settings. A general check would load the config with a distinct value for every variable and compare each field. `env.ts` validates at import, so that needs a pure mapping function or a spawned process.
   target: Epic 8, full suite in CI (NFR28): one mapping check over every `env.ts` field.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
-  summary: CodeQL never runs. `.github/workflows/codeql-analysis.yml` triggers only on pushes and pull requests to `main`, and the default branch is `master`.
-  evidence: Found while checking the README's claims on branch `docs/readme-what-runs-today` (2026-12-23). Both triggers list `branches: [main]`; `git ls-remote --symref origin HEAD` answers `refs/heads/master`. `ci.yml` lists both names, so only the security scan is affected.
-  target: Epic 8, CI hardening (audit F-11): trigger it on `master`, then triage what the first run reports.
-- source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
   summary: The API docs at `/api-docs` still call the project "fastify-boilerplate", in the title and the description.
   evidence: Found while checking the README's claims on branch `docs/readme-what-runs-today` (2026-12-23). `src/server/plugins/swagger.ts:11-13`.
   target: Epic 8, before release: name WatchDog in both, and drop the commented-out boilerplate block below them.

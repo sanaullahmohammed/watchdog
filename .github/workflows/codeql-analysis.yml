@@ -2,9 +2,9 @@ name: CodeQL
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,6 +16,10 @@ jobs:
 
     permissions:
       security-events: write
+      # Naming one permission turns the rest off, and a private repository
+      # needs these two as well.
+      actions: read
+      contents: read
 
     steps:
       - name: Checkout repository
