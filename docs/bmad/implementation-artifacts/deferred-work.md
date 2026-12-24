@@ -464,7 +464,11 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-4-confirm-and-unsubscribe-through-the-emailed-links.md`
   summary: Compose gives api and worker `${NOTIFICATION_LINK_SECRET:-dev_only…}` and `${BETTER_AUTH_SECRET:-dev_only…}`, values printed in the repository. A self-hosted deployment that forgets either variable boots with a known key, so anyone could sign unsubscribe links (or sessions). Nothing refuses a known dev value when `NODE_ENV=production`.
   evidence: Story 6.4 Review Triage Log #3. The pattern predates this story (`BETTER_AUTH_SECRET`).
-  target: Epic 8, boot checks (audit F-11): api and worker refuse a known dev secret when `NODE_ENV=production`.
+  target: Epic 8, boot checks (audit F-11): api and worker refuse a known dev secret when `NODE_ENV=production`. RESOLVED by the Epic 6 retrospective's item 4 (2026-12-24, owner approved): `api` and `worker` refuse the examples once `BETTER_AUTH_URL` or `PUBLIC_BASE_URL` is not this machine (`src/config/example-secrets.ts`), and Compose publishes its ports on `127.0.0.1` only. Accepted: a server that runs without Compose, listens on the network and still has a local address in both variables starts with the examples.
+- source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-retro-4-example-secrets.md`
+  summary: Compose sets `BETTER_AUTH_URL` and `PUBLIC_BASE_URL` to `http://localhost:3000` in `docker-compose.yml` and ignores both in `.env`, and `worker` gets no `BETTER_AUTH_URL` at all. An operator who puts a public address in `.env` still gets `localhost` links in emails, and the refusal of example secrets never sees the public address.
+  evidence: Review Triage Log of that spec, #1, #2, #14, #15, #22 and #23. The two fixed values predate it. The README and `.env.example` say so now.
+  target: Epic 8, together with action item 7 of the Epic 6 retrospective, which passes the mail settings through (DR-12): pass both addresses to `api` and `worker` too, with `localhost` as the default.
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-7-send-owed-emails-with-retries.md`
   summary: Dispatch sends one email at a time across every organization, each over a new SMTP connection, so a pass sends about one interval's worth and a large subscriber list takes hours. This is not stated as a limit anywhere.
   evidence: Story 6.7 Review Triage Log #17 (blind hunter). Frozen Boundaries: one row per claim, no batch leases.

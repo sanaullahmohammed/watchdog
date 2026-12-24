@@ -84,6 +84,8 @@ docker compose --profile app up
 
 `docker compose --profile app up` runs Postgres, Mailpit, the one-shot `migrate` service, `api`, and `worker` from a single image. Migrations run through `migrate` before `api` and `worker` start, so the Compose path needs no separate local migration command and does not start a second server on port 3000.
 
+This stack is set up for this machine only. Compose publishes every port on `127.0.0.1`, and sets `BETTER_AUTH_URL` and `PUBLIC_BASE_URL` to `http://localhost:3000` for `api` and `worker`, whatever `.env` says. Before you give them another address in `docker-compose.yml`, set your own `BETTER_AUTH_SECRET`, `NOTIFICATION_LINK_SECRET`, `WATCHDOG_APP_PASSWORD` and `POSTGRES_PASSWORD` in `.env`: `api` and `worker` refuse to start there with an example of the first three. Use only letters, digits, `-` and `_` in the passwords, because Compose puts them into a URL. Postgres takes them only when its volume is first created, so on an existing volume also change them with `alter role`.
+
 `api` and `worker` sit behind the `app` profile (decided 2026-10-18, owner). Without the flag, `docker compose up` starts only Postgres, Mailpit and `migrate`. That is the stack the integration suite and `pnpm run dev:api` want: a running `worker` would check the suite's monitors and drop its partitions.
 
 Once the stack reports healthy:

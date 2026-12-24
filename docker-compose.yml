@@ -16,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-watchdog_owner_dev_password}
       WATCHDOG_APP_PASSWORD: ${WATCHDOG_APP_PASSWORD:-watchdog_app_dev_password}
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/init/001-create-watchdog-app.sh:/docker-entrypoint-initdb.d/001-create-watchdog-app.sh:ro
@@ -30,8 +30,8 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     ports:
-      - '1025:1025'
-      - '8025:8025'
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
     healthcheck:
       test: ['CMD', 'wget', '--spider', '-q', 'http://localhost:8025']
       interval: 5s
@@ -71,7 +71,7 @@ services:
       SMTP_FROM: WatchDog <watchdog@localhost>
       PUBLIC_BASE_URL: http://localhost:3000
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
     depends_on:
       migrate:
         condition: service_completed_successfully

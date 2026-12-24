@@ -3,6 +3,7 @@ import { type Static, Type } from 'typebox';
 import { parseAllowedCidrs } from './allowed-cidrs';
 import { authEnvProperties } from './auth-env';
 import { checkResultsEnvProperties } from './check-results-env';
+import { assertNoExampleSecrets } from './example-secrets';
 import {
   assertRetryDelays,
   assertSubscribeLimits,
@@ -122,6 +123,9 @@ const monitorAllowedCidrs = parseAllowedCidrs(env.MONITOR_ALLOWED_CIDRS);
 // A half-set login or a PUBLIC_BASE_URL that is not a bare origin fails boot,
 // naming the variables.
 const { email, publicBaseUrl } = resolveEmailSettings(env);
+
+// The repository's own secrets are refused once an address is not this machine.
+assertNoExampleSecrets(env);
 
 export default {
   nodeEnv: env.NODE_ENV,
