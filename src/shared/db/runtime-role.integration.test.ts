@@ -13,6 +13,7 @@ import {
   roleRefusal,
   UnsafeDatabaseRoleError,
 } from '@/shared/db/runtime-role';
+import { withoutAiKey } from '@/shared/testing/child-env';
 
 /**
  * Epic 3 retrospective, action item 10 (R-14): `api` and `worker` refuse to
@@ -51,7 +52,11 @@ function startAsOwner(
         ['--import', 'tsx', 'src/index.ts', entrypoint],
         {
           cwd: REPO_ROOT,
-          env: { ...process.env, DATABASE_URL: ownerDatabaseUrl(), ...env },
+          env: withoutAiKey({
+            ...process.env,
+            DATABASE_URL: ownerDatabaseUrl(),
+            ...env,
+          }),
         },
       );
       let output = '';

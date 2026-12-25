@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+import { withoutAiKey } from '@/shared/testing/child-env';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
 
@@ -20,7 +21,7 @@ describe('A closed app lets its process exit', () => {
       const child = spawn(
         process.execPath,
         ['--import', 'tsx', 'src/server/auth/close-and-exit.fixture.ts'],
-        { cwd: REPO_ROOT, env: process.env },
+        { cwd: REPO_ROOT, env: withoutAiKey(process.env) },
       );
       let output = '';
       let closedAt: number | undefined;

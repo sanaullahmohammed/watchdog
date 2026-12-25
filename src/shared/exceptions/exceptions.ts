@@ -8,6 +8,7 @@ enum ExceptionError {
   METHOD_NOT_ALLOWED = 'Method Not Allowed',
   TOO_MANY_REQUESTS = 'Too Many Requests',
   INTERNAL_SERVER_ERROR = 'Internal Server Error',
+  SERVICE_UNAVAILABLE = 'Service Unavailable',
   DATABASE_ERROR = 'Database Error',
 }
 
@@ -118,6 +119,23 @@ export class InternalServerErrorException extends ExceptionBase {
   }
 
   readonly statusCode = 500;
+}
+
+/**
+ * Used when something the request needs is not there to use, such as AI
+ * assistance on a server without a provider.
+ *
+ * @class ServiceUnavailableException
+ * @extends {ExceptionBase}
+ */
+export class ServiceUnavailableException extends ExceptionBase {
+  static readonly message = ExceptionError.SERVICE_UNAVAILABLE;
+  readonly error = ExceptionError.SERVICE_UNAVAILABLE;
+  readonly statusCode = 503;
+
+  constructor(message: string = ServiceUnavailableException.message) {
+    super(message);
+  }
 }
 
 export class DatabaseErrorException extends ExceptionBase {

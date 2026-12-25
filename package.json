@@ -25,6 +25,7 @@
     "test:compose": "node --import tsx --test 'tests/compose/**/*.compose.test.ts'",
     "test:k6:smoke": "k6 run tests/load/smoke.js",
     "test:k6:load": "k6 run tests/load/load.js",
+    "ai:check": "tsx src/ai-check.ts",
     "db": "dbmate h",
     "db:create-migration": "dbmate new",
     "db:migrate": "dbmate -e DBMATE_DATABASE_URL up",

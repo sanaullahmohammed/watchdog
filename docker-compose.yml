@@ -70,6 +70,12 @@ services:
       SMTP_PORT: '1025'
       SMTP_FROM: WatchDog <watchdog@localhost>
       PUBLIC_BASE_URL: http://localhost:3000
+      # AI assistance (ARCHITECTURE 5.7), from `.env`. Empty by default: without
+      # an endpoint and a key, AI features answer that they are not available.
+      AZURE_AI_FOUNDRY_ENDPOINT: ${AZURE_AI_FOUNDRY_ENDPOINT:-}
+      AZURE_AI_FOUNDRY_API_KEY: ${AZURE_AI_FOUNDRY_API_KEY:-}
+      AZURE_AI_FOUNDRY_DEPLOYMENT: ${AZURE_AI_FOUNDRY_DEPLOYMENT:-}
+      AI_CALL_TIMEOUT_MS: ${AI_CALL_TIMEOUT_MS:-45000}
     ports:
       - '127.0.0.1:3000:3000'
     depends_on:
@@ -100,6 +106,11 @@ services:
       SMTP_PORT: '1025'
       SMTP_FROM: WatchDog <watchdog@localhost>
       PUBLIC_BASE_URL: http://localhost:3000
+      # As the api's.
+      AZURE_AI_FOUNDRY_ENDPOINT: ${AZURE_AI_FOUNDRY_ENDPOINT:-}
+      AZURE_AI_FOUNDRY_API_KEY: ${AZURE_AI_FOUNDRY_API_KEY:-}
+      AZURE_AI_FOUNDRY_DEPLOYMENT: ${AZURE_AI_FOUNDRY_DEPLOYMENT:-}
+      AI_CALL_TIMEOUT_MS: ${AI_CALL_TIMEOUT_MS:-45000}
     depends_on:
       migrate:
         condition: service_completed_successfully

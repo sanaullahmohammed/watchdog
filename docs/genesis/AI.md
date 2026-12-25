@@ -37,17 +37,17 @@ The v1 implementation adapter is Azure AI Foundry.
 
 ### 2.0 Azure AI Foundry Configuration
 
-Resolved 2026-09-21. The deployments are the ones on WatchDog's Foundry resource; what follows about the endpoint and the models comes from Microsoft Learn as of that date: [Endpoints for Foundry Models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/endpoints), [Foundry Models sold by Azure](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) and [Foundry reasoning models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-chat-reasoning). Read again 2026-12-24: the model, the route, the key and the response formats are unchanged, and a retirement date is announced.
+Resolved 2026-09-21 with `DeepSeek-V4-Flash`, and changed 2026-12-25 (owner): the model is `gpt-6-luna`, which answered story 7.1's real call. WatchDog never called `DeepSeek-V4-Flash`. What follows about the endpoint and the model comes from Microsoft Learn, read 2026-12-24 and 2026-12-25: [Endpoints for Foundry Models](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/endpoints), [Foundry Models sold by Azure](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure), [reasoning models](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning) and [prompt caching](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/prompt-caching).
 
 | Item | Decision |
 | --- | --- |
-| Model | `DeepSeek-V4-Flash`, version `2026-04-23`, one of the Foundry Models sold by Azure |
-| Deployment name | `DeepSeek-V4-Flash`. A request's `model` field carries the deployment name, not the catalog model id. |
+| Model | `gpt-6-luna`, version `2026-09-22`, one of the Foundry Models sold by Azure |
+| Deployment name | `gpt-6-luna`. A request's `model` field carries the deployment name, not the catalog model id. |
 | API version | None. The adapter calls the `/openai/v1/` route, which is versioned implicitly and takes no `api-version` parameter. |
 | Endpoint | The resource endpoint from the portal's Keys and Endpoint page, `https://<resource>.services.ai.azure.com` (the `https://<resource>.openai.azure.com` form is accepted too), with `/openai/v1` appended by the adapter. The API is Chat Completions, which every deployment below supports; the Responses API answers `400 Model not supported` on a deployment that lacks it. |
 | Credential | An API key for the Foundry resource, read from `.env` and validated at startup like every other secret. Microsoft recommends Microsoft Entra ID for production, because a key grants full access to the resource and is rotated by hand. Moving to Entra ID later changes the adapter, not the port. |
-| Retirement | 2028-02-22, by Microsoft's [schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule). It names `DeepSeek-V4-Flash-0731` as the replacement, which was in preview on 2026-12-24. Azure may move a deployment to the replacement by itself. |
-| Price | Per million tokens on 2026-12-24: $0.19 in and $0.51 out for a Global deployment, $0.21 and $0.56 for a Data Zone one. Reasoning is billed as output. The replacement costs $0.44 and $1.32. The limits in `ARCHITECTURE.md` section 5.7 bound the bill. An Azure budget does not: it only sends an alert. Foundry's own cost controls can also block requests, but they are in preview, and WatchDog does not rely on them ([Microsoft's overview](https://learn.microsoft.com/en-us/azure/foundry/concepts/manage-costs)). |
+| Retirement | 2028-03-11, by Microsoft's [schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule). On 2026-12-24 it named no replacement. Once it names one, Azure may move a deployment to it by itself. |
+| Price | Per million tokens on 2026-12-25: $0.10 in and $0.50 out for a Global deployment, and up to $0.12 and $0.60 for a Data Zone one. Reasoning is billed as output. Azure writes a prompt of 1,024 tokens or more to its cache, and bills those tokens a quarter higher: $0.125, or up to $0.15. The limits in `ARCHITECTURE.md` section 5.7 bound the bill. An Azure budget does not: it only sends an alert. Foundry's own cost controls can also block requests, but they are in preview, and WatchDog does not rely on them ([Microsoft's overview](https://learn.microsoft.com/en-us/azure/foundry/concepts/manage-costs)). |
 | Where texts are processed | A Global deployment may process them in any country where Microsoft runs the model. A Data Zone deployment keeps them within the United States or the European Union. |
 
 Configuration arrives in `src/config/env.ts` and `.env.example` with Epic 7's first story, not before: configuration is read only through `src/config`, and a variable nothing reads would document a feature that does not exist.
@@ -56,24 +56,24 @@ Configuration arrives in `src/config/env.ts` and `.env.example` with Epic 7's fi
 | --- | --- |
 | `AZURE_AI_FOUNDRY_ENDPOINT` | The resource endpoint, without `/openai/v1` |
 | `AZURE_AI_FOUNDRY_API_KEY` | The key. A secret: never logged, and covered by the redaction rules in 4.4 |
-| `AZURE_AI_FOUNDRY_DEPLOYMENT` | The deployment every purpose uses. Defaults to `DeepSeek-V4-Flash` |
+| `AZURE_AI_FOUNDRY_DEPLOYMENT` | The deployment every purpose uses. Defaults to `gpt-6-luna` |
 
 All three are optional. The endpoint and the key are set together or not at all, an empty value counts as unset, and the endpoint must be `https`. Compose passes the three to `api` and `worker`. Without an endpoint and a key, the `ai` module wires an unavailable provider and AI features answer that assistance is unavailable, which is the degradation 2.1 already requires. CI never holds a key: unit tests inject a fake provider, and adapter tests exercise the Foundry request and response mapping against a stubbed HTTP layer.
 
 What the chosen model means for the adapter:
 
-- **It is a reasoning model.** A response carries the answer in `message.content` and can also carry `message.reasoning_content`. The adapter returns `content` only. Reasoning content is not the answer: it is never logged, never returned, and never sent back as conversation history.
-- **Token budgets include the reasoning.** `maxOutputTokens` maps to `max_completion_tokens`, which bounds reasoning and answer together, so a budget sized for the answer alone can stop at `finish_reason: length` before any answer. The model takes 1,000,000 input tokens and produces up to 384,000.
-- **`temperature` is not forwarded.** Microsoft notes that reasoning models often reject it, along with `top_p`, `presence_penalty` and `frequency_penalty`. It stays on the port as a hint for adapters whose models accept it.
-- **The provider does not enforce a schema.** The model's documented response formats are Text and JSON; the schema-enforced structured outputs Foundry lists for its GPT models are not among them. `completeStructured` asks for JSON and validates with `output.parse` before anything leaves the module, and a failed parse is a provider failure that degrades like one.
-- **English and Chinese** are its documented languages.
+- **It is a reasoning model.** The adapter sends no `reasoning_effort`, so it reasons at its default, `medium`. A response carries the answer in `message.content`. This model sends its reasoning only as a number of tokens, but others, DeepSeek's among them, can put the text in `message.reasoning_content`. The adapter returns `content` only. Reasoning content is not the answer: it is never logged, never returned, and never sent back as conversation history.
+- **Token budgets include the reasoning.** `maxOutputTokens` maps to `max_completion_tokens`, which bounds reasoning and answer together, so a budget sized for the answer alone can stop at `finish_reason: length` before any answer. The model takes 922,000 input tokens and produces up to 128,000.
+- **`temperature` is not forwarded.** Microsoft notes that reasoning models often reject it, along with `top_p`, `presence_penalty` and `frequency_penalty`. This model accepts it, by Microsoft's table, but a server may use another deployment. It stays on the port as a hint for adapters whose models accept it.
+- **The adapter does not ask for an enforced schema.** This model offers schema-enforced structured outputs, but not every deployment below does. `completeStructured` asks for JSON and validates with `output.parse` before anything leaves the module, and a failed parse is a provider failure that degrades like one.
 - **Content filtering applies.** A refused prompt or answer comes back as HTTP 400 with the code `content_filter`, or with that finish reason. It is reported as unavailable assistance, and nothing sends the same prompt again by itself. Azure's [default filters](https://learn.microsoft.com/en-us/azure/foundry/guardrails/default-safety-policies) cover harmful content and attacks in the user's own message. The check for instructions hidden in documents is off by default, so the rules in 4.3 do not rely on it.
 
-The resource also carries these deployments. Any of them can replace the default through `AZURE_AI_FOUNDRY_DEPLOYMENT`, but check the replacement against the list above first, because what each accepts differs:
+Apart from the default, these models were compared on 2026-09-21. One of them can replace the default through `AZURE_AI_FOUNDRY_DEPLOYMENT` where the resource has it deployed, but check it against the list above first, because what each accepts differs:
 
 | Deployment | Model version | Reasoning model | Schema-enforced structured outputs |
 | --- | --- | --- | --- |
-| `DeepSeek-V4-Flash` (default) | 2026-04-23 | Yes, with `reasoning_content` | No; Text or JSON |
+| `gpt-6-luna` (default) | 2026-09-22 | Yes | Yes |
+| `DeepSeek-V4-Flash` | 2026-04-23 | Yes, with `reasoning_content` | No; Text or JSON |
 | `gpt-5.4-nano` | 2026-03-17 | Yes | Yes |
 | `gpt-4.1-nano` | 2025-04-14 | No, so `temperature` applies | Yes |
 | `grok-4-1-fast-reasoning` | 1 | Yes | No; text only |
@@ -186,7 +186,7 @@ What the adapter keeps to (decided 2026-12-24):
 - **The key goes to one place.** It travels only in the `Authorization` header, to the configured `https` endpoint. A redirect is a failure, so the key never follows one.
 - **What it sends** is `model`, `messages`, `response_format: {"type": "json_object"}` and `max_completion_tokens`, and nothing else. JSON mode guarantees valid JSON, not a shape, so the instructions say "JSON" and describe the shape.
 - **What counts as a failure:** any HTTP status but 200, a redirect, an answer over 1 MB, a `finish_reason` other than `stop`, an empty answer, text that is not JSON, and JSON that `output.parse` refuses.
-- **What a failure keeps:** the HTTP status, the provider's error code and the request id. The provider's error text is dropped, because it may repeat the prompt.
+- **What a failure keeps:** the HTTP status, the provider's error code, the request id and the token counts, where the answer gave them. The provider's error text is dropped, because it may repeat the prompt.
 
 ---
 
@@ -592,7 +592,7 @@ AI requests may contain operational metadata, incident descriptions, and user-au
 
 Before a text is sent, the gate replaces email addresses, credentials inside URLs, and strings that look like tokens or keys. This is a best effort. Anything else that a member writes into an incident is sent as it is.
 
-**What Microsoft does with it**, by its [own page](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy) on 2026-12-24: it trains no model on prompts or answers, and does not pass them to the model's maker. When its systems suspect abuse, a sample may be stored and read by Microsoft staff.
+**What Microsoft does with it**, by its [own page](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy) on 2026-12-24: it trains no model on prompts or answers, and does not pass them to the model's maker. When its systems suspect abuse, a sample may be stored and read by Microsoft staff. With `gpt-6-luna`, Azure also keeps a prompt of 1,024 tokens or more in a [cache](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/prompt-caching) for at least 30 minutes, so that a repeated beginning costs less. Microsoft names no longest time.
 
 Rules:
 

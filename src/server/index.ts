@@ -111,7 +111,10 @@ function trustedUpgradeOrigins(): string[] {
   return [env.auth.baseUrl, ...(Array.isArray(configured) ? configured : [])];
 }
 
-export default async function createServer(fastify: FastifyInstance) {
+export default async function createServer(
+  fastify: FastifyInstance,
+  { realAiProvider }: { realAiProvider: boolean },
+) {
   const trustedOrigins = trustedUpgradeOrigins();
   /**
    * Each upgrade's headers as they arrived. mercurius later merges the
@@ -315,7 +318,7 @@ export default async function createServer(fastify: FastifyInstance) {
   });
 
   // Configure Dependency Injection
-  await di(fastify);
+  await di(fastify, { realAiProvider });
 
   const surfaceFile = env.isProduction
     ? /\.(route|resolver)\.js$/

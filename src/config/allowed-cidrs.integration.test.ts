@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { withoutAiKey } from '@/shared/testing/child-env';
 
 /**
  * Closes 5.1's deferred entry: the setting reaches `config.monitor.allowedCidrs`
@@ -16,7 +17,10 @@ function run(args: string[], allowedCidrs: string) {
     (resolve, reject) => {
       const child = spawn(process.execPath, ['--import', 'tsx', ...args], {
         cwd: REPO_ROOT,
-        env: { ...process.env, MONITOR_ALLOWED_CIDRS: allowedCidrs },
+        env: withoutAiKey({
+          ...process.env,
+          MONITOR_ALLOWED_CIDRS: allowedCidrs,
+        }),
       });
       let output = '';
       child.stdout.on('data', (chunk) => {

@@ -20,6 +20,7 @@ import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import { monitorThresholdBreachedEvent } from '@/shared/events/monitor.events';
+import { withoutAiKey } from '@/shared/testing/child-env';
 import {
   archiveService,
   createService,
@@ -253,7 +254,7 @@ async function spawnApi(extra: Record<string, string>): Promise<SpawnedApi> {
     ['--import', 'tsx', 'src/index.ts', 'api'],
     {
       cwd: REPO_ROOT,
-      env: {
+      env: withoutAiKey({
         ...process.env,
         // The application role, which passes the api's role guard.
         DATABASE_URL: config.db.url,
@@ -261,7 +262,7 @@ async function spawnApi(extra: Record<string, string>): Promise<SpawnedApi> {
         PORT: '0',
         LOG_LEVEL: 'info',
         ...extra,
-      },
+      }),
     },
   );
   let output = '';

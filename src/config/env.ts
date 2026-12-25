@@ -1,5 +1,6 @@
 import envSchema from 'env-schema';
 import { type Static, Type } from 'typebox';
+import { aiEnvProperties, resolveAiSettings } from './ai-env';
 import { parseAllowedCidrs } from './allowed-cidrs';
 import { authEnvProperties } from './auth-env';
 import { checkResultsEnvProperties } from './check-results-env';
@@ -40,6 +41,7 @@ const schema = Type.Object({
   ...checkResultsEnvProperties,
   ...realtimeEnvProperties,
   ...notificationEnvProperties,
+  ...aiEnvProperties,
   LOG_LEVEL: Type.Enum(LogLevel),
   NODE_ENV: Type.Enum(NodeEnv),
   HOST: Type.String({ default: 'localhost' }),
@@ -124,6 +126,9 @@ const monitorAllowedCidrs = parseAllowedCidrs(env.MONITOR_ALLOWED_CIDRS);
 // naming the variables.
 const { email, publicBaseUrl } = resolveEmailSettings(env);
 
+// A half-set or unusable AI endpoint and key fail boot, naming the variables.
+const ai = resolveAiSettings(env);
+
 // The repository's own secrets are refused once an address is not this machine.
 assertNoExampleSecrets(env);
 
@@ -166,6 +171,8 @@ export default {
   // BETTER_AUTH_URL's origin when that is unset.
   publicBaseUrl,
   notificationLinkSecret: env.NOTIFICATION_LINK_SECRET,
+  // `foundry` is present only when the endpoint and the key are both set.
+  ai,
   notification: {
     cursorOverlapSeconds: env.NOTIFICATION_CURSOR_OVERLAP_SECONDS,
     retryBaseSeconds: env.NOTIFICATION_RETRY_BASE_SECONDS,

@@ -30,6 +30,10 @@ services:
       # Creation-time target check. Only the target is allowed: not the
       # backplane gateway, and no other container.
       MONITOR_ALLOWED_CIDRS: 10.213.7.10/32
+      # This stack never holds a key, so its test makes no paid call.
+      AZURE_AI_FOUNDRY_ENDPOINT: ''
+      AZURE_AI_FOUNDRY_API_KEY: ''
+      AZURE_AI_FOUNDRY_DEPLOYMENT: ''
 
   worker:
     networks: [default, backplane]
@@ -44,6 +48,10 @@ services:
       WORKER_MAINTENANCE_INTERVAL_MS: '5000'
       NOTIFICATION_PASS_INTERVAL_MS: '5000'
       WORKER_PASS_OVERDUE_MS: '10000'
+      # As the api's.
+      AZURE_AI_FOUNDRY_ENDPOINT: ''
+      AZURE_AI_FOUNDRY_API_KEY: ''
+      AZURE_AI_FOUNDRY_DEPLOYMENT: ''
 
   # The controlled target: answers 503 to every path, so a monitor on it fails
   # every check. It sits on the backplane network only, at a fixed address.

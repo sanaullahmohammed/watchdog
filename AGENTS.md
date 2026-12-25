@@ -28,6 +28,8 @@ Self-hosted, multi-tenant status page platform. TypeScript on Node 24, Fastify 5
 - `pnpm run auth:schema:check` needs a migrated database; it is not part of `pnpm run check`.
 - `pnpm run db:seed` creates the `acme-demo` organization through the application's commands and prints its sign-in. A second run is a no-op. It is for people: no test may read or depend on seeded rows, and the suites must pass seeded or not.
 - Run both of the above locally before pushing. Neither can run in `pnpm run check` because both need a live database, so CI's `database` job is otherwise their first execution.
+- `pnpm run ai:check` makes one paid call with the owner's key, and only the owner starts it: no agent, test, hook or CI job. Rehearse or sabotage it in a copy of the project without `.env`, and give the command itself a made-up `AZURE_AI_FOUNDRY_ENDPOINT` and `AZURE_AI_FOUNDRY_API_KEY`, beside `MADE_UP_SETTINGS` (`src/shared/testing/child-env.ts`): a key set in the shell is used before `.env`, so the copy alone protects nothing. Tests use `FakeLlmProvider` (`src/shared/testing/llm.ts`), and a test that starts the api or worker in a process of its own passes its environment through `withoutAiKey` (`src/shared/testing/child-env.ts`), which `src/server/real-ai-provider.spec.ts` enforces.
+- `docker compose config` prints `AZURE_AI_FOUNDRY_API_KEY` from `.env` or the shell, so do not run it where the output is logged or shared.
 - After changing dependencies in `package.json`, run `pnpm install --lockfile-only` before anything using `--frozen-lockfile`, including the Docker build.
 
 ## Conventions that differ from defaults
@@ -57,6 +59,7 @@ Self-hosted, multi-tenant status page platform. TypeScript on Node 24, Fastify 5
 - pnpm 12 reads settings from `pnpm-workspace.yaml` (`allowBuilds`), not from a `pnpm` key in `package.json`, which it silently ignores.
 - The `dev` script's `--env-file` sits after the entry path, so tsx forwards it to the app as argv and it has no effect. `.env` reaches the application only through `src/config`.
 - `@fastify/autoload` scans `src/server/plugins` recursively and evaluates what it finds at boot. Put anything that is not a Fastify plugin elsewhere; that is why the Better Auth instance lives in `src/server/auth/`.
+- Node's `fetch` sends a text or buffer body a second time when the answer is 421. A request that must be sent once, such as a paid call to the model, sends its body as a stream with `duplex: 'half'`.
 - postgres.js declares `TransactionSql` as `Omit<Sql, ...>`, which drops the call signature, so `tx\`select ...\`` looks untyped. Use `TenantTransaction` from `src/shared/db/tenant-transaction.ts`, which absorbs the cast.
 - Container healthchecks must target `127.0.0.1`, not `localhost`. Inside a container `localhost` resolves to `::1` first while Fastify binds IPv4, and the probe is refused.
 - Better Auth rejects a cookie-authenticated state change that arrives without an `Origin` matching `BETTER_AUTH_URL` or a trusted origin, with `MISSING_OR_NULL_ORIGIN`. Browsers send it; `app.inject` and `curl` do not.

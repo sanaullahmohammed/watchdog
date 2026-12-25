@@ -178,7 +178,10 @@ function printedSecrets(text: string): [string, string][] {
   const found: [string, string][] = [];
   for (const line of text.split('\n')) {
     for (const [, name, fallback] of line.matchAll(SUBSTITUTION)) {
-      if (SECRET_NAME.test(name)) found.push([name, fallback]);
+      // An empty fallback prints no secret.
+      if (SECRET_NAME.test(name) && fallback !== '') {
+        found.push([name, fallback]);
+      }
     }
     const entry = line
       .replace(SUBSTITUTION, '$2')

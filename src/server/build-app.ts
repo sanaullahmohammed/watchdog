@@ -20,10 +20,17 @@ import { appLoggerOptions } from '@/shared/db/sql-debug';
  * `listen` opens the app's `LISTEN` on `watchdog_events` (story 4.4). Off by
  * default: only the api turns it on, so the worker never listens and a test
  * app opens no listen connection unless it asks for one.
+ *
+ * `realAiProvider` gives the app the configured AI provider, whose calls are
+ * paid (story 7.1). Off by default: only the api and the worker turn it on, so
+ * any other app, such as a test's, holds the unavailable one.
  */
 export async function buildApp(
   overrides: FastifyServerOptions = {},
-  { listen = false }: { listen?: boolean } = {},
+  {
+    listen = false,
+    realAiProvider = false,
+  }: { listen?: boolean; realAiProvider?: boolean } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
     genReqId: (req) => {
@@ -54,7 +61,7 @@ export async function buildApp(
       : { logger: appLoggerOptions(overrides.logger, env.log.level) }),
   });
 
-  await server(app);
+  await server(app, { realAiProvider });
 
   if (listen) {
     try {
