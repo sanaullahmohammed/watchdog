@@ -25,16 +25,24 @@ describe('a key on a developer’s machine', { concurrency: true }, () => {
   };
   const dotenv = { ...MADE_UP_SETTINGS, ...key };
   const buildApp = JSON.stringify(join(__dirname, 'build-app.ts'));
+  const unavailable = JSON.stringify(
+    join(__dirname, '../modules/ai/infrastructure/unavailable-provider.ts'),
+  );
 
-  /** Which provider each app holds; the second is built before any closes. */
+  /**
+   * Which provider each app holds, and whether the AI settings call it
+   * available; the second app is built before any closes.
+   */
   const script = `
     const { buildApp } = require(${buildApp});
+    const { isAiAvailable } = require(${unavailable});
     (async () => {
       const asTests = await buildApp({ logger: false });
       const asked = await buildApp({ logger: false }, { realAiProvider: true });
       for (const [label, app] of [['TESTS', asTests], ['ASKED', asked]]) {
         await app.ready();
-        console.log(label + '=' + app.diContainer.cradle.llmProvider.constructor.name);
+        const { llmProvider } = app.diContainer.cradle;
+        console.log(label + '=' + llmProvider.constructor.name, isAiAvailable(llmProvider));
       }
       await asked.close();
       await asTests.close();
@@ -44,20 +52,20 @@ describe('a key on a developer’s machine', { concurrency: true }, () => {
   async function providers(env: NodeJS.ProcessEnv) {
     const { code, output } = await runFromOwnFolder({ script, dotenv, env });
     assert.equal(code, 0, output);
-    return output.match(/^(TESTS|ASKED)=\w+$/gm);
+    return output.match(/^(TESTS|ASKED)=\w+ (true|false)$/gm);
   }
 
   it('reaches only an app that asks for the real provider', async () => {
     assert.deepEqual(await providers(key), [
-      'TESTS=UnavailableLlmProvider',
-      'ASKED=AzureAiFoundryLlmProvider',
+      'TESTS=UnavailableLlmProvider false',
+      'ASKED=AzureAiFoundryLlmProvider true',
     ]);
   });
 
   it('reaches no app through `withoutAiKey`', async () => {
     assert.deepEqual(await providers(withoutAiKey(key)), [
-      'TESTS=UnavailableLlmProvider',
-      'ASKED=UnavailableLlmProvider',
+      'TESTS=UnavailableLlmProvider false',
+      'ASKED=UnavailableLlmProvider false',
     ]);
   });
 });

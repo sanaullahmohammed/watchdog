@@ -41,8 +41,8 @@ type Entry = {
   query: string;
   /** Arguments that succeed, built from fresh fixtures. */
   valid: () => Promise<Variables>;
-  /** `true` for `Boolean!`; the target's id; or an id that did not exist. */
-  returns: 'true' | 'same-id' | 'new-id';
+  /** `true` for `Boolean!`; the target's id; an id that did not exist; or an object. */
+  returns: 'true' | 'same-id' | 'new-id' | 'object';
   /** For `new-id`: the table the new row must be found in. */
   table?: string;
   /** Arguments the handler's own schema refuses, and the field it must name. */
@@ -337,6 +337,28 @@ const registry: Record<string, Entry> = {
     field: 'failureThreshold',
     snapshot: rowOf('monitors'),
   },
+  updateAiSettings: {
+    query: `mutation ($input: UpdateAiSettingsPayload!) {
+      updateAiSettings(input: $input) {
+        available
+        enabled
+        enabledAt
+        enabledByUserId
+        weeklyDigestEnabled
+        weeklyDigestEnabledAt
+      }
+    }`,
+    valid: async () => ({ input: { enabled: true } }),
+    returns: 'object',
+    invalid: async () => ({ input: { enabled: null } }),
+    field: 'enabled',
+    snapshot: async () =>
+      withTenantTransaction(
+        orgId,
+        async ({ sql: tx }) =>
+          tx`select * from ai_settings where org_id = ${orgId}`,
+      ),
+  },
 };
 
 describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
@@ -386,7 +408,10 @@ describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
         const value = result.body.data?.[field];
         if (entry.returns === 'true') assert.equal(value, true);
         else if (entry.returns === 'same-id') assert.equal(value, variables.id);
-        else {
+        else if (entry.returns === 'object') {
+          assert.equal(typeof value, 'object');
+          assert.notEqual(value, null);
+        } else {
           assert.match(String(value), UUID);
           assert.notEqual(value, variables.id);
           const table = entry.table as string;

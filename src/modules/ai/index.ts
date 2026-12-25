@@ -1,4 +1,7 @@
+import type aiSettingsRepository from '@/modules/ai/database/ai-settings.repository';
+import type aiSettingsDomain from '@/modules/ai/domain/ai-settings.domain';
 import type { LlmProviderPort } from '@/modules/ai/domain/llm-provider.port';
+import { actionCreatorFactory } from '@/shared/cqrs/action-creator';
 
 declare global {
   export interface Dependencies {
@@ -8,5 +11,9 @@ declare global {
      * of the container's `loadModules` globs.
      */
     llmProvider: LlmProviderPort;
+    aiSettingsDomain: ReturnType<typeof aiSettingsDomain>;
+    aiSettingsRepository: ReturnType<typeof aiSettingsRepository>;
   }
 }
+
+export const aiActionCreator = actionCreatorFactory('ai');
