@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import type * as WorkerModule from '@/worker';
+import { withoutAiKey } from './child-env';
 
 /**
  * Test-only seam: starts the real worker, scoped to the given organizations, in
@@ -26,7 +27,7 @@ export function spawnScopedWorker(
   const child = spawn(
     process.execPath,
     ['--import', 'tsx', __filename, ...orgIds],
-    { cwd: REPO_ROOT, env },
+    { cwd: REPO_ROOT, env: withoutAiKey(env) },
   );
   let output = '';
   child.stdout.on('data', (chunk) => {
@@ -58,7 +59,7 @@ export function runHealthcheck(env: NodeJS.ProcessEnv) {
       const child = spawn(
         process.execPath,
         ['--import', 'tsx', 'src/healthcheck.ts'],
-        { cwd: REPO_ROOT, env },
+        { cwd: REPO_ROOT, env: withoutAiKey(env) },
       );
       let output = '';
       child.stdout.on('data', (chunk) => {

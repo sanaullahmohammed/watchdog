@@ -4,10 +4,15 @@ import { asFunction, createContainer, Lifetime } from 'awilix';
 import type { FastifyInstance } from 'fastify';
 import { env } from '@/config';
 import { makeDependencies } from '@/modules';
+import { AzureAiFoundryLlmProvider } from '@/modules/ai/infrastructure/azure-ai-foundry-provider';
+import { UnavailableLlmProvider } from '@/modules/ai/infrastructure/unavailable-provider';
 import { createSmtpEmailSender } from '@/modules/notification/infrastructure/smtp-email-sender';
 import { formatName } from '@/server/di/util';
 
-export async function di(fastify: FastifyInstance) {
+export async function di(
+  fastify: FastifyInstance,
+  { realAiProvider }: { realAiProvider: boolean },
+) {
   // One container per app, so its handlers bind to this app's buses and closing
   // the app disposes only its own container.
   const diContainer = createContainer<Cradle>({ injectionMode: 'PROXY' });
@@ -23,6 +28,12 @@ export async function di(fastify: FastifyInstance) {
       // below. One sender per app; it holds no connection between sends.
       emailSender: asFunction(() =>
         createSmtpEmailSender(env.email),
+      ).singleton(),
+      // The real provider only for an app that asked and has the settings.
+      llmProvider: asFunction(() =>
+        realAiProvider && env.ai.foundry
+          ? new AzureAiFoundryLlmProvider(env.ai.foundry)
+          : new UnavailableLlmProvider(),
       ).singleton(),
     })
     .loadModules(

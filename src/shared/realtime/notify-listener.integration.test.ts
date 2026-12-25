@@ -22,6 +22,7 @@ import {
   type RealtimeLogger,
   type RealtimeSignal,
 } from '@/shared/realtime/realtime-hub';
+import { withoutAiKey } from '@/shared/testing/child-env';
 import { notifyRaw, subscribeForOrg } from '@/shared/testing/notifications';
 import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
 import {
@@ -367,14 +368,14 @@ describe('Story 4.4: listen in the api and fan out per organization', () => {
       ['--import', 'tsx', 'src/index.ts', 'api'],
       {
         cwd: REPO_ROOT,
-        env: {
+        env: withoutAiKey({
           ...process.env,
           // The application role, which passes the api's role guard.
           DATABASE_URL: config.db.url,
           HOST: '127.0.0.1',
           PORT: '0',
           LOG_LEVEL: 'info',
-        },
+        }),
       },
     );
     apis.push(api);
@@ -457,7 +458,7 @@ describe('Story 4.4: listen in the api and fan out per organization', () => {
     `;
     const child = spawn(process.execPath, ['--import', 'tsx', '-e', script], {
       cwd: REPO_ROOT,
-      env: { ...process.env, DATABASE_URL: url.toString() },
+      env: withoutAiKey({ ...process.env, DATABASE_URL: url.toString() }),
     });
     let output = '';
     child.stdout.on('data', (chunk) => {

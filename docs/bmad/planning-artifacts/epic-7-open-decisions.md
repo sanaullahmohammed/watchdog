@@ -1,6 +1,6 @@
 # Epic 7 — owner decisions
 
-**Decided 2026-12-24 (owner): D1 to D11 below, each as recommended.** D10 and D11 came last: the exact words of the document changes, and a weak spot that the check of the finished stories found. The decisions are recorded in DOMAIN (IncidentUpdate, Postmortem, AiSettings, AiDraft, AiUsage, AiDigestProgress), ARCHITECTURE (the module table, 5.7) and AI.md (sections 1 to 4). Those documents own the decisions, and this file is the record of how they were reached.
+**Decided 2026-12-24 (owner): D1 to D11 below, each as recommended.** D10 and D11 came last: the exact words of the document changes, and a weak spot that the check of the finished stories found. The decisions are recorded in DOMAIN (IncidentUpdate, Postmortem, AiSettings, AiDraft, AiUsage, AiDigestProgress), ARCHITECTURE (the module table, 5.7) and AI.md (sections 1 to 4). Those documents own the decisions, and this file is the record of how they were reached. D12 and D13 followed with story 7.1's real call.
 
 Line numbers are those of commit `b252d3b`, before the documents were changed.
 
@@ -79,6 +79,8 @@ The limits of D6, attacked before the owner was asked (story rule 13):
 | D9 | When is the real service tried? | **Right after story 7.1, before other stories build on it.** The owner has the key and starts one real call by hand. | At the end of the epic; no key yet. |
 | D10 | The exact words of the changes to `docs/genesis/` | **Approved as written**, after the finished stories had been checked twice. | Change them first. |
 | D11 | One person with thousands of organizations can crowd out everyone else's Monday digest. What does v1 do about it? | **Accept it for v1.** The bill stays under the limit, and each digest that was left out is logged. | At most 20 digests a day for the organizations that one person switched on, which several accounts get around; only organizations named in the server's settings, which someone must keep up to date by hand. |
+| D12 | Which model does WatchDog use? | **`gpt-6-luna`, if the real call works** (2026-12-24). It did, on 2026-12-25: 4.2 seconds, 313 tokens in, 367 out, and the right shape. It costs less than the planned model. | `DeepSeek-V4-Flash` as planned, after deploying it; `gpt-6-luna` for the one call only. |
+| D13 | Do the 45 seconds stay? | **Yes** (2026-12-25). A person waits for the answer, and at the speed of the real call they are enough for about 3,900 tokens. | 100 seconds, enough for the longest answer allowed. |
 
 ## Points found while planning
 

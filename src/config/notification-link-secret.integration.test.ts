@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { withoutAiKey } from '@/shared/testing/child-env';
 
 /**
  * Story 6.4: boot fails without a usable `NOTIFICATION_LINK_SECRET`, naming
@@ -17,7 +18,7 @@ function run(extra: Record<string, string>) {
       const child = spawn(
         process.execPath,
         ['--import', 'tsx', 'src/index.ts', 'api'],
-        { cwd: REPO_ROOT, env: { ...process.env, ...extra } },
+        { cwd: REPO_ROOT, env: withoutAiKey({ ...process.env, ...extra }) },
       );
       let output = '';
       child.stdout.on('data', (chunk) => {

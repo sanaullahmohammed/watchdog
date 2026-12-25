@@ -124,6 +124,7 @@ Script names, confirmed against the scaffold:
 | `pnpm run test:compose` | Proves a worker event reaches an `api` client across processes, on its own stack; see [`docker-compose.backplane.yml`](./docker-compose.backplane.yml) |
 | `pnpm run test:k6:smoke` / `test:k6:load` | k6 profiles in `tests/load` |
 | `pnpm run db:migrate` | DBMate, reading `DBMATE_DATABASE_URL` rather than `DATABASE_URL` |
+| `pnpm run ai:check` | Makes one real, paid call to the AI provider about a made-up incident, and prints what it cost. Started by the owner only; no test or CI job runs it |
 | `pnpm run db:seed` | Creates a demo organization, `acme-demo`, through the application's own commands and prints the sign-in. A second run is a no-op; refuses under `NODE_ENV=production` |
 | `pnpm run auth:schema:check` | Fails if Better Auth expects schema no migration provides |
 
@@ -162,7 +163,8 @@ watchdog/
 │   │   ├── maintenance/
 │   │   ├── monitoring/
 │   │   ├── notification/
-│   │   └── status-page/       # planned: ai/
+│   │   ├── status-page/
+│   │   └── ai/                # provider port and Azure adapter; no features yet
 │   ├── server/
 │   │   ├── auth/              # Better Auth instance, active-org and role resolution
 │   │   └── realtime/          # LISTEN connection, admin subscription

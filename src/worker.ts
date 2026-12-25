@@ -642,7 +642,10 @@ export async function startWorker(
   // `logger: false`, the container handed every handler a no-op logger, so a
   // status recomputation that failed here logged nowhere at all (Epic 2
   // retrospective, R-6).
-  const app = await buildApp({ logger: { level: env.log.level } });
+  const app = await buildApp(
+    { logger: { level: env.log.level } },
+    { realAiProvider: true },
+  );
   await app.ready();
   const logger = app.log;
 

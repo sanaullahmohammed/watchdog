@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { withoutAiKey } from '@/shared/testing/child-env';
 
 /**
  * Closes story 6.9's deferred entry: each retention setting reaches its own
@@ -36,7 +37,7 @@ function readConfig(expression: string, variables: Record<string, string>) {
         ],
         {
           cwd: REPO_ROOT,
-          env: { ...process.env, ...variables },
+          env: withoutAiKey({ ...process.env, ...variables }),
         },
       );
       let output = '';

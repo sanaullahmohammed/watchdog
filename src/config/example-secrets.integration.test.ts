@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { withoutAiKey } from '@/shared/testing/child-env';
 
 /**
  * `env.ts` applies the example secrets check to what it loads. A spawned
@@ -43,7 +44,7 @@ function load(variables: Record<string, string>) {
         ['--import', 'tsx', '-e', `require('./src/config/env.ts')`],
         {
           cwd: REPO_ROOT,
-          env: { ...process.env, ...EXAMPLES, ...variables },
+          env: withoutAiKey({ ...process.env, ...EXAMPLES, ...variables }),
         },
       );
       let output = '';
