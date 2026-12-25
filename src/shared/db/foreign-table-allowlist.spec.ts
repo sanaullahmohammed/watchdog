@@ -31,6 +31,7 @@ const authTables = [
 
 /** Module -> the tables it owns. `better-auth` is not a module: its group. */
 const OWNED: Readonly<Record<string, readonly string[]>> = {
+  ai: ['ai_settings'],
   incident: ['incidents', 'incident_updates', 'incident_service_impacts'],
   maintenance: ['maintenance', 'maintenance_services'],
   monitoring: [
@@ -60,6 +61,7 @@ const OWNED: Readonly<Record<string, readonly string[]>> = {
  * interpolates `visibleService` must list `services`.
  */
 const FOREIGN: Readonly<Record<string, readonly string[]>> = {
+  ai: [],
   incident: [],
   maintenance: [],
   notification: [

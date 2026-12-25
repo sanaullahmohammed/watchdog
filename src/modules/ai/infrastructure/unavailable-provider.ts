@@ -13,3 +13,8 @@ export class UnavailableLlmProvider implements LlmProviderPort {
     throw new ServiceUnavailableException('AI assistance is not available');
   }
 }
+
+/** True for anything but the placeholder provider. */
+export function isAiAvailable(provider: LlmProviderPort): boolean {
+  return !(provider instanceof UnavailableLlmProvider);
+}

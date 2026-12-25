@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ServiceUnavailableException } from '@/shared/exceptions/exceptions';
-import { UnavailableLlmProvider } from './unavailable-provider';
+import { FakeLlmProvider } from '@/shared/testing/llm';
+import { isAiAvailable, UnavailableLlmProvider } from './unavailable-provider';
 
 describe('the unavailable provider', () => {
   it('answers a call with a 503, "AI assistance is not available"', async () => {
@@ -14,5 +15,10 @@ describe('the unavailable provider', () => {
         return true;
       },
     );
+  });
+
+  it('is the only provider reported as unavailable', () => {
+    assert.equal(isAiAvailable(new UnavailableLlmProvider()), false);
+    assert.equal(isAiAvailable(new FakeLlmProvider(() => ({}))), true);
   });
 });
