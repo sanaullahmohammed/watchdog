@@ -57,3 +57,33 @@ export async function waitUntilBlockedBy(pid: number, what: string) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+/**
+ * Waits until `count` backends wait for `pid`, directly or one behind another:
+ * of several that want one row, the first waits for the holder and the next
+ * for the first.
+ */
+export async function waitUntilWaiting(
+  pid: number,
+  count: number,
+  what: string,
+) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const [{ waiting }] = await sql<{ waiting: number }[]>`
+      with recursive blocked as (
+        select pid from pg_stat_activity
+        where ${pid} = any(pg_blocking_pids(pid))
+        union
+        select a.pid from pg_stat_activity a, blocked
+        where blocked.pid = any(pg_blocking_pids(a.pid))
+      )
+      select count(*)::int as waiting from blocked
+    `;
+    if (waiting >= count) return;
+    if (Date.now() > deadline) {
+      throw new Error(`${what}: ${waiting} of ${count} ever waited`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}

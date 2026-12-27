@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { aiEnvProperties } from './ai-env';
 
 /**
  * The api answers the unsubscribe links the worker signs and emails, so
@@ -37,12 +38,18 @@ describe('docker-compose.yml gives api and worker the same', () => {
 /** `${NAME:-fallback}`, as Compose reads it from the shell and `.env`. */
 const fromEnv = (name: string, fallback = '') => `\${${name}:-${fallback}}`;
 
-const AI = {
-  AZURE_AI_FOUNDRY_ENDPOINT: fromEnv('AZURE_AI_FOUNDRY_ENDPOINT'),
-  AZURE_AI_FOUNDRY_API_KEY: fromEnv('AZURE_AI_FOUNDRY_API_KEY'),
-  AZURE_AI_FOUNDRY_DEPLOYMENT: fromEnv('AZURE_AI_FOUNDRY_DEPLOYMENT'),
-  AI_CALL_TIMEOUT_MS: fromEnv('AI_CALL_TIMEOUT_MS', '45000'),
-};
+/**
+ * The AI settings Compose gives both services. A setting with a default in the
+ * code gets the same one as its fallback, read from `aiEnvProperties` so the
+ * two cannot disagree: Compose puts it in place of an empty value, where an
+ * empty one outside Compose stops the boot.
+ */
+const AI = Object.fromEntries(
+  Object.entries(aiEnvProperties).map(([variable, property]) => {
+    const fallback = 'default' in property ? String(property.default) : '';
+    return [variable, fromEnv(variable, fallback)];
+  }),
+);
 
 /** How many lines of a file give `variable` a value. */
 const times = (file: string, variable: string) =>

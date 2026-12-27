@@ -1,0 +1,409 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { cleanPromptText } from './clean-prompt-text';
+
+/**
+ * The cleaning of a prompt (story 7.3, AI.md 4.4): one example of every kind
+ * that goes, with the part that must be gone, and of every kind that stays.
+ */
+
+/** What goes: the kind of secret, the text, and what must no longer be in it. */
+const REMOVED: readonly [string, string, string][] = [
+  ['the pairs of a Cookie header', 'Cookie: sid=abc; theme=dark', 'abc'],
+  [
+    'the pairs of a Set-Cookie header',
+    'Set-Cookie: sid=s%3Aq1; Path=/; HttpOnly',
+    'q1',
+  ],
+  ['a Cookie header inside JSON', '{"cookie":"sid=abc"}', 'abc'],
+  ['a token after Authorization', 'Authorization: Token abc123', 'abc123'],
+  ['an API key after Authorization', 'Authorization: ApiKey k-1', 'k-1'],
+  ['a bare value after authorization', 'authorization: 9f8e7d', '9f8e7d'],
+  [
+    'the value of Proxy-Authorization',
+    'Proxy-Authorization: Basic YTpi',
+    'YTpi',
+  ],
+  [
+    'an account key in a connection string',
+    'AccountKey=ab12==;EndpointSuffix=x',
+    'ab12',
+  ],
+  ['a signature in a query', '?sv=2024&sig=a%2Fb1', 'b1'],
+  ['credentials after their label', 'credentials: admin/letmein1', 'letmein1'],
+  ['a token in a header', 'X-Auth-Token: t0', 't0'],
+  ['a signature of AWS in a query', 'X-Amz-Signature=9f8e', '9f8e'],
+  ['an email address', 'bob@example.com', 'bob@example.com'],
+  [
+    'an email address among words',
+    'Mail bob.o-neil+x@mail.example.co.uk, please',
+    'bob.o-neil',
+  ],
+  ['an email address with letters outside ASCII', 'jörg@exämple.de', 'jörg'],
+  ['an email address written with %40', '?email=bob%40example.com&x=1', 'bob'],
+  ['an email address between quotes', '"bob@example.com"', 'bob'],
+  ['an email address in angle brackets', '<bob@example.com>', 'bob'],
+  ['an email address after an apostrophe', "o'brien@example.com", 'brien'],
+  ['an email address after a line break', 'a\nbob@example.com', 'bob'],
+  ['an email address after a backslash', 'DOMAIN\\alice@example.com', 'lice'],
+  [
+    'the login of a database URL',
+    'postgres://app:hunter2@db:5432/x',
+    'hunter2',
+  ],
+  [
+    'the login of a URL whose password holds an @',
+    'https://user:p@ss@host.example.com/x',
+    'p@ss',
+  ],
+  ['a token as the login of a URL', 'https://tok3n@github.com/a', 'tok3n'],
+  ['a password alone in a URL', 'redis://:s3cret@cache:6379', 's3cret'],
+  ['a bearer token', 'Authorization: Bearer abc.def-123', 'abc.def-123'],
+  [
+    'a basic credential',
+    'curl -H "Authorization: Basic dXNlcjpwYXNz"',
+    'dXNlcjpwYXNz',
+  ],
+  ['a bearer token in lower case', 'bearer made-up-token', 'made-up-token'],
+  ['what follows Basic in a sentence', 'use Basic YTpi0 now', 'YTpi0'],
+  ['a password after its label', 'password: hunter2', 'hunter2'],
+  ['a password that starts with a colon', 'password::s3cr3t', 's3cr3t'],
+  ['a password in a variable name', 'DB_PASSWORD=swordfish', 'swordfish'],
+  ['an API key inside JSON', '{"api_key":"abc123"}', 'abc123'],
+  ['a token in a query', '?token=abc123&x=1', 'abc123'],
+  ['a key in a header', 'X-Api-Key: k-1234', 'k-1234'],
+  ['a quoted client secret', "client_secret = 's-9'", 's-9'],
+  ['an AWS key id', 'AKIAIOSFODNN7EXAMPLE', 'AKIA'],
+  ['a token of a code host', `ghp_${'aB3'.repeat(12)}`, 'aB3aB3'],
+  [
+    'a private key block',
+    '-----BEGIN RSA PRIVATE KEY-----\nMIIEow/IB+AAK\nabc=\n-----END RSA PRIVATE KEY-----',
+    'MIIEow',
+  ],
+  [
+    'a commit hash, which looks like a key',
+    'ef95e4aebbdf0e6e1e9d023abe05eb7cbd744c93',
+    'ef95e4aebbdf0e6e1e9d023abe05eb7cbd744c93',
+  ],
+];
+
+/** A URL keeps everything but its login. */
+const KEEPS: readonly [string, string][] = [
+  ['postgres://app:hunter2@db:5432/x', 'postgres://[login removed]@db:5432/x'],
+  [
+    'https://user:p@ss@host.example.com/x',
+    'https://[login removed]@host.example.com/x',
+  ],
+  ['redis://:s3cret@cache:6379', 'redis://[login removed]@cache:6379'],
+];
+
+/** What stays, because it is no secret. */
+const KEPT: readonly [string, string][] = [
+  [
+    'an ordinary word after a cookie label',
+    'cookie: settings are lost since 10:00',
+  ],
+  ['a word after Authorization', 'Authorization: required for all users'],
+  [
+    'Authorization as the subject of a sentence',
+    'Authorization fails since 10:00',
+  ],
+  ['a short number after a token label', 'token: 2 expired'],
+  ['a count after a key label', 'API keys: 3 of them'],
+  ['signature as an ordinary word', 'The signature is wrong'],
+  ['sig in a sentence', 'config sig missing'],
+  ['a name after a key label', 'key: checkout-v2'],
+  ['a UUID', '550e8400-e29b-41d4-a716-446655440000'],
+  ['a UUID after a prefix', 'K8-550e8400-e29b-41d4-a716-446655440000'],
+  ['a time', '2026-10-06T18:05:48.861Z'],
+  ['a URL without a login', 'https://status.example.com/status/acme?x=1'],
+  ['a URL with a name after an @', 'https://mastodon.social/@acme/1'],
+  ['an error code', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY'],
+  ['a product name', 'Checkout-API-v2-Frankfurt'],
+  ['a metric name', 'api-eu-west-1-p95-latency-5m'],
+  [
+    'a resource name in upper camel case',
+    'KubernetesPodAutoscalerV2Deployment',
+  ],
+  ['a pod name', 'checkout-api-7d9f8b6c5d-x2x8k'],
+  ['an ordinary word after Bearer', 'Bearer tokens were rejected.'],
+  ['a label followed by words', 'API keys: creation fails'],
+  ['password in a sentence', 'The password reset emails were late'],
+  ['Basic in a sentence', 'Basic functionality works'],
+  ['a percentage at a time', '99.95% uptime @ 10:00'],
+  ['a package name', 'npm i @scope/name'],
+  ['a user at a host, with no domain', 'root@db-1'],
+  ['a version', 'version 1.24.3-beta.4'],
+  [
+    'an address of IP version 4 and one of version 6',
+    '10.0.12.34 and 2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+  ],
+  ['a phone number', '+49 170 1234567'],
+  ['a number with separators', '12,345,678 requests'],
+  ['secret as an ordinary word', 'secret santa'],
+  ['an ordinary word after a token label', 'token: expired'],
+  ['a short hash', 'sha 3f2a9c1'],
+];
+
+/** The text in a JSON document, where quotes and backslashes are escaped. */
+const inJson = (text: string) => JSON.stringify({ note: text, count: 1 });
+
+describe('cleanPromptText', () => {
+  for (const [kind, text, gone] of REMOVED) {
+    it(`removes ${kind}`, () => {
+      const cleaned = cleanPromptText(text);
+      assert.ok(!cleaned.includes(gone), cleaned);
+      assert.match(cleaned, /\[(email|login|secret) removed\]/);
+    });
+
+    it(`removes ${kind}, inside JSON`, () => {
+      const cleaned = cleanPromptText(inJson(text));
+      assert.ok(!cleaned.includes(gone), cleaned);
+      assert.deepEqual(JSON.parse(cleaned).count, 1);
+    });
+  }
+
+  for (const [text, kept] of KEEPS) {
+    it(`keeps all of a URL but the login: ${text}`, () => {
+      assert.equal(cleanPromptText(text), kept);
+    });
+  }
+
+  for (const [kind, text] of KEPT) {
+    it(`keeps ${kind}`, () => {
+      assert.equal(cleanPromptText(text), text);
+    });
+  }
+
+  it('keeps a label and changes only the value after it', () => {
+    assert.equal(
+      cleanPromptText('{"api_key":"abc123","token": "t-9"}'),
+      '{"api_key":"[secret removed]","token": "[secret removed]"}',
+    );
+    assert.equal(
+      cleanPromptText('password: hunter2'),
+      'password: [secret removed]',
+    );
+  });
+
+  it('changes nothing once a text is cleaned', () => {
+    for (const [text] of [...REMOVED, ...KEPT].map(([text]) => [text])) {
+      const once = cleanPromptText(text);
+      assert.equal(cleanPromptText(once), once);
+    }
+  });
+
+  it('drops the word before the value of an Authorization header too', () => {
+    assert.equal(
+      cleanPromptText('Authorization: s3cr3t more2'),
+      'Authorization: [secret removed]',
+    );
+    assert.equal(
+      cleanPromptText('Authorization: s3cr3t and'),
+      'Authorization: [secret removed]',
+    );
+  });
+
+  it('keeps JSON valid where the secret is a bare value', () => {
+    for (const key of ['password', 'token', 'authorization']) {
+      const cleaned = cleanPromptText(JSON.stringify({ [key]: 1234567 }));
+      assert.ok(!cleaned.includes('1234567'), cleaned);
+      JSON.parse(cleaned);
+    }
+    JSON.parse(cleanPromptText('{"password":null,"token":true}'));
+    JSON.parse(cleanPromptText('{"password":{"a":1},"token":{}}'));
+    // A key that ends like a label is followed by the colon of the JSON.
+    JSON.parse(cleanPromptText('{"Enter password:":1,"api_key=":"x"}'));
+  });
+
+  it('removes a private key block whole, and nothing after it', () => {
+    const key = (body: string) =>
+      `-----BEGIN RSA PRIVATE KEY-----\n${body}\n-----END RSA PRIVATE KEY-----`;
+    const encrypted =
+      'Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,3F1A\n\nMIIEow/IB+AAK';
+    for (const body of ['MIIEow/IB+AAK\nabc=', encrypted]) {
+      const text = `Before\n${key(body)}\nSlow since 10:00`;
+      const clean = 'Before\n[secret removed]\nSlow since 10:00';
+      assert.equal(cleanPromptText(text), clean);
+      assert.equal(cleanPromptText(inJson(text)), inJson(clean));
+    }
+  });
+
+  it('keeps the words after a private key that was cut off', () => {
+    const cut = `-----BEGIN PRIVATE KEY-----\n${'MIIEow'.repeat(8)}`;
+    const text = `${cut}\nThe service is down since 10:00`;
+    const clean = '[secret removed]\nThe service is down since 10:00';
+    assert.equal(cleanPromptText(text), clean);
+    assert.equal(cleanPromptText(inJson(text)), inJson(clean));
+  });
+
+  it('takes two secrets that touch with a second pass', () => {
+    // The hash is too long to be the start of an address, so the address is
+    // seen only once the hash is a placeholder.
+    const hash = 'ef95e4aebbdf0e6e1e9d023abe05eb7cbd744c93'.repeat(2);
+    assert.equal(
+      cleanPromptText(`${hash}äbob@example.com`),
+      '[secret removed][email removed]',
+    );
+  });
+});
+
+/** A generator of numbers from 0 up to 1 that starts the same way every run. */
+function seeded(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+describe('cleanPromptText on random texts', () => {
+  const PIECES = [
+    'password: ',
+    'hunter2',
+    'bob@example.com',
+    'Bearer ',
+    'tok3n',
+    'basic ',
+    'token=',
+    'secret',
+    'sig',
+    'api_key',
+    'credential: ',
+    'cookie: ',
+    'sid=1; ',
+    'authorization',
+    'AKIAIOSFODNN7EXAMPLE',
+    'ghp_',
+    'aB3',
+    '%40',
+    '@',
+    '://user:pass@host.example.com/',
+    '0123456789abcdef0123456789abcdef',
+    '-----BEGIN PRIVATE KEY-----',
+    'MIIEow',
+    'abc=',
+    '"',
+    '\\"',
+    '\\\\',
+    '\\n',
+    '\\\\n',
+    '{',
+    '}',
+    '[',
+    ']',
+    ':',
+    ': ',
+    '=',
+    ',',
+    ' ',
+    '\n',
+    'word',
+    '550e8400-e29b-41d4-a716-446655440000',
+    '2026-10-06T18:05:48.861Z',
+    '[secret removed]',
+    '[email removed]',
+    'é',
+    'Ü',
+    '5',
+    'x'.repeat(25),
+  ];
+  const random = seeded(20261225);
+  const pick = <T>(items: readonly T[]) =>
+    items[Math.floor(random() * items.length)] ?? items[0];
+  const texts = Array.from({ length: 400 }, () =>
+    Array.from({ length: 1 + Math.floor(random() * 40) }, () =>
+      pick(PIECES),
+    ).join(''),
+  );
+
+  it('changes nothing once a text is cleaned', () => {
+    for (const text of texts) {
+      const once = cleanPromptText(text);
+      assert.equal(cleanPromptText(once), once, JSON.stringify(text));
+    }
+  });
+
+  it('leaves a JSON document valid, whatever it holds', () => {
+    for (const note of texts) {
+      const document = JSON.stringify({ note, tags: ['a', note], n: 1 });
+      const cleaned = cleanPromptText(document);
+      const parsed = JSON.parse(cleaned) as {
+        note: string;
+        tags: string[];
+        n: number;
+      };
+      assert.equal(parsed.n, 1, cleaned);
+      assert.deepEqual(parsed.tags.length, 2, cleaned);
+      assert.equal(cleanPromptText(cleaned), cleaned);
+    }
+  });
+});
+
+describe('cleanPromptText on hostile texts', () => {
+  const SIZE = 200_000;
+  const texts: [string, string][] = [
+    ['one letter', 'a'.repeat(SIZE)],
+    ['password labels', 'password: '.repeat(SIZE / 10)],
+    ['quoted values', '\\"password\\":\\"abc\\",'.repeat(SIZE / 19)],
+    ['backslashes', '\\'.repeat(SIZE)],
+    ['escaped line breaks', '\\n'.repeat(SIZE / 2)],
+    [
+      'escapes before an address',
+      '\\n\\n'.repeat(SIZE / 4) + 'bob@example.com',
+    ],
+    ['authorization headers', 'Authorization: Bearer '.repeat(SIZE / 23)],
+    [
+      'an authorization header and no value',
+      'Authorization: Bearer '.repeat(100) + 'a'.repeat(SIZE),
+    ],
+    ['addresses', 'a@'.repeat(SIZE / 2)],
+    ['one address with a long local part', 'a'.repeat(SIZE) + '@example.com'],
+    ['percent-encoded addresses', '%40'.repeat(SIZE / 3)],
+    ['a private key header', '-----BEGIN PRIVATE KEY-----' + 'A'.repeat(SIZE)],
+    [
+      'private key headers',
+      '-----BEGIN PRIVATE KEY-----'.repeat(Math.floor(SIZE / 27)),
+    ],
+    [
+      'private key headers before words',
+      '-----BEGIN PRIVATE KEY----- a b c '.repeat(Math.floor(SIZE / 34)),
+    ],
+    ['labelled values', 'token='.repeat(SIZE / 6)],
+    ['letters and digits', 'a1'.repeat(SIZE / 2)],
+    ['quotes', '"'.repeat(SIZE)],
+    ['cookie labels', 'cookie:'.repeat(SIZE / 7)],
+    ['authorization labels', 'authorization:'.repeat(SIZE / 14)],
+    ['one address with a long domain', `a@${'b.'.repeat(SIZE / 2)}`],
+  ];
+
+  for (const [kind, text] of texts) {
+    it(`cleans 200,000 characters of ${kind} in under two seconds`, () => {
+      const started = performance.now();
+      const cleaned = cleanPromptText(text);
+      const taken = performance.now() - started;
+      assert.equal(cleaned.length > 0, true);
+      assert.ok(taken < 2_000, `${kind} took ${taken.toFixed(0)} ms`);
+    });
+  }
+
+  it('takes a text four times as long under eight times as long', () => {
+    const text = 'password: abc123\\n"token": "def456" Bearer a1b2c3 '.repeat(
+      1000,
+    );
+    const time = (of: string) => {
+      const started = performance.now();
+      cleanPromptText(of);
+      return performance.now() - started;
+    };
+    // The better of two runs, so that warming up is not measured.
+    const short = Math.min(time(text), time(text));
+    const long = Math.min(time(text.repeat(4)), time(text.repeat(4)));
+    assert.ok(
+      long < short * 8 + 20,
+      `short ${short.toFixed(1)} ms, long ${long.toFixed(1)} ms`,
+    );
+  });
+});

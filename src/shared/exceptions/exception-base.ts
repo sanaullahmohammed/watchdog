@@ -18,6 +18,14 @@ export abstract class ExceptionBase extends Error {
   public readonly correlationId: string;
 
   /**
+   * Whether a 5xx of this kind is the server working as it was set up, such
+   * as one without AI answering a call for it. Nothing broke, so `logFailure`
+   * logs an expected 5xx as it logs a caller's mistake: one `info` line and
+   * no stack.
+   */
+  readonly expected: boolean = false;
+
+  /**
    * @param {string} message
    * @param cause
    * @param {Object} [metadata={}]

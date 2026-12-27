@@ -1,6 +1,16 @@
 import { Type } from 'typebox';
 
 /**
+ * A daily limit of calls (ARCHITECTURE 5.7). A whole number of at least 1, and
+ * at most what an `integer` column holds, which is where the counts are kept.
+ */
+const aDailyLimit = (limit: number) => ({
+  default: limit,
+  minimum: 1,
+  maximum: 2_147_483_647,
+});
+
+/**
  * AI assistance (story 7.1, FR25, AI.md 2.0, ARCHITECTURE 5.7). No environment
  * has to declare any of them: without an endpoint and a key, AI features answer
  * that they are not available. Declared apart from `env.ts`, which composes it,
@@ -22,6 +32,10 @@ export const aiEnvProperties = {
     minimum: 1,
     maximum: 300_000,
   }),
+  // The most calls a day, in UTC, that the gate counts.
+  AI_DAILY_CALLS_PER_PERSON: Type.Integer(aDailyLimit(20)),
+  AI_DAILY_CALLS_PER_ORGANIZATION: Type.Integer(aDailyLimit(40)),
+  AI_DAILY_CALLS_TOTAL: Type.Integer(aDailyLimit(100)),
 };
 
 const DEFAULT_DEPLOYMENT = 'gpt-6-luna';
@@ -35,6 +49,7 @@ export type AiSettings = {
   /** Present when the server has an endpoint and a key. */
   foundry?: { endpoint: string; apiKey: string; deploymentName: string };
   callTimeoutMs: number;
+  dailyCalls: { perPerson: number; perOrganization: number; total: number };
 };
 
 type RawAiEnv = {
@@ -42,7 +57,16 @@ type RawAiEnv = {
   AZURE_AI_FOUNDRY_API_KEY?: string;
   AZURE_AI_FOUNDRY_DEPLOYMENT?: string;
   AI_CALL_TIMEOUT_MS: number;
+  AI_DAILY_CALLS_PER_PERSON: number;
+  AI_DAILY_CALLS_PER_ORGANIZATION: number;
+  AI_DAILY_CALLS_TOTAL: number;
 };
+
+const dailyCallsOf = (raw: RawAiEnv): AiSettings['dailyCalls'] => ({
+  perPerson: raw.AI_DAILY_CALLS_PER_PERSON,
+  perOrganization: raw.AI_DAILY_CALLS_PER_ORGANIZATION,
+  total: raw.AI_DAILY_CALLS_TOTAL,
+});
 
 const unsetIfEmpty = (value: string | undefined) =>
   value === undefined || value === '' ? undefined : value;
@@ -57,7 +81,9 @@ export function resolveAiSettings(raw: RawAiEnv): AiSettings {
   const endpoint = unsetIfEmpty(raw.AZURE_AI_FOUNDRY_ENDPOINT);
   const apiKey = unsetIfEmpty(raw.AZURE_AI_FOUNDRY_API_KEY);
 
-  if (endpoint === undefined && apiKey === undefined) return { callTimeoutMs };
+  if (endpoint === undefined && apiKey === undefined) {
+    return { callTimeoutMs, dailyCalls: dailyCallsOf(raw) };
+  }
   if (endpoint === undefined || apiKey === undefined) {
     throw new Error(
       'AZURE_AI_FOUNDRY_ENDPOINT and AZURE_AI_FOUNDRY_API_KEY must be set together, or both left unset',
@@ -82,5 +108,6 @@ export function resolveAiSettings(raw: RawAiEnv): AiSettings {
         unsetIfEmpty(raw.AZURE_AI_FOUNDRY_DEPLOYMENT) ?? DEFAULT_DEPLOYMENT,
     },
     callTimeoutMs,
+    dailyCalls: dailyCallsOf(raw),
   };
 }

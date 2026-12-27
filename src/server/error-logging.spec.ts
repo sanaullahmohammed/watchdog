@@ -3,11 +3,13 @@ import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import type { FastifyBaseLogger } from 'fastify';
 import postgres from 'postgres';
+import { AiUnavailableError } from '@/modules/ai/domain/ai.errors';
 import {
   isRequestRefusal,
   logFailure,
   logSocketErrors,
 } from '@/server/error-logging';
+import { InternalServerErrorException } from '@/shared/exceptions';
 
 /**
  * Story 6.1: the message `logFailure` hands its logger. Checked on the call
@@ -79,6 +81,33 @@ describe('logFailure (story 6.1)', () => {
     logFailure(log, new Error('Authentication required'), 401, 'c-4');
     assert.equal(calls[0]?.level, 'warn');
     assert.equal(calls[0]?.args[1], 'Authentication required');
+  });
+
+  it('logs a 5xx an exception declares expected at info, by its message, with no stack (story 7.3)', () => {
+    const { log, calls } = recordingLog();
+    const error = new AiUnavailableError();
+
+    logFailure(log, error, error.statusCode, 'c-5');
+
+    assert.deepEqual(calls, [
+      {
+        level: 'info',
+        args: [
+          { statusCode: 503, correlationId: 'c-5' },
+          'AI assistance is not available',
+        ],
+      },
+    ]);
+  });
+
+  it('logs any other 5xx exception at error, with its stack', () => {
+    const { log, calls } = recordingLog();
+    const error = new InternalServerErrorException('a fault of ours');
+
+    logFailure(log, error, error.statusCode, 'c-6');
+
+    assert.equal(calls[0]?.level, 'error');
+    assert.deepEqual(calls[0]?.args[0], { err: error, correlationId: 'c-6' });
   });
 });
 

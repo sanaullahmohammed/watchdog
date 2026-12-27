@@ -1,4 +1,6 @@
+import type aiCallGateService from '@/modules/ai/application/ai-call-gate.service';
 import type aiSettingsRepository from '@/modules/ai/database/ai-settings.repository';
+import type aiUsageRepository from '@/modules/ai/database/ai-usage.repository';
 import type aiSettingsDomain from '@/modules/ai/domain/ai-settings.domain';
 import type { LlmProviderPort } from '@/modules/ai/domain/llm-provider.port';
 import { actionCreatorFactory } from '@/shared/cqrs/action-creator';
@@ -13,6 +15,9 @@ declare global {
     llmProvider: LlmProviderPort;
     aiSettingsDomain: ReturnType<typeof aiSettingsDomain>;
     aiSettingsRepository: ReturnType<typeof aiSettingsRepository>;
+    aiUsageRepository: ReturnType<typeof aiUsageRepository>;
+    /** The only caller of `llmProvider` (story 7.3). */
+    aiCallGateService: ReturnType<typeof aiCallGateService>;
   }
 }
 

@@ -1,6 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import { Type } from 'typebox';
 import type * as ConfigModule from '@/config';
+// The most the gate allows, so the time says something about its limit.
+import { MAX_OUTPUT_TOKENS } from '@/modules/ai/domain/ai-call-size';
 import {
   LlmProviderError,
   type LlmProviderPort,
@@ -22,9 +24,6 @@ import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
  * model before anything is built on it. Only the owner starts it. Nothing else
  * may: no test, hook or CI job.
  */
-
-/** The most the gate will allow, so the time says something about its limit. */
-const MAX_OUTPUT_TOKENS = 8_000;
 
 const literals = (values: readonly string[]) =>
   Type.Union(values.map((value) => Type.Literal(value)));
