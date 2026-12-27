@@ -320,6 +320,19 @@ export default async function createServer(
   // Configure Dependency Injection
   await di(fastify, { realAiProvider });
 
+  // Closing ends the waiting AI calls, and ends the connection of every answer
+  // given meanwhile: one kept open would hold `app.close()` for over a minute.
+  // Before the sockets' `preClose`, which can take a while.
+  let closing = false;
+  fastify.addHook('preClose', async () => {
+    closing = true;
+    fastify.diContainer.cradle.aiCallGateService.stop();
+  });
+  fastify.addHook('onSend', async (_request, reply, payload) => {
+    if (closing) reply.header('connection', 'close');
+    return payload;
+  });
+
   const surfaceFile = env.isProduction
     ? /\.(route|resolver)\.js$/
     : /\.(route|resolver)\.(ts|js)$/;

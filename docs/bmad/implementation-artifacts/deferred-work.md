@@ -492,7 +492,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-1-reach-the-ai-provider-through-our-own-port.md`
   summary: On a server without an AI endpoint and key, the 503 "AI assistance is not available" would be logged at `error` with its stack, because `logFailure` does so for every 5xx. That server is set up as intended, so any member who asks for AI help would fill its log with errors.
   evidence: Review Triage Log #4 of that spec. `src/server/error-logging.ts` logs by status. Nothing calls the provider before story 7.3, whose gate refuses such a call first.
-  target: Story 7.3, the gate: decide how a refusal for a server without AI is logged, and test it.
+  target: Story 7.3, the gate: decide how a refusal for a server without AI is logged, and test it. RESOLVED by story 7.3 (2026-12-27): an exception can declare itself `expected`, and `logFailure` writes one `info` line without a stack for it, over REST and GraphQL.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-1-reach-the-ai-provider-through-our-own-port.md`
   summary: The email sender leaves out a Node error code of more than 32 characters, such as `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` (33), so a mail server whose certificate cannot be checked fails without a reason in the log.
   evidence: Review Triage Log #3 of that spec. `ERROR_CODE` in `src/modules/notification/infrastructure/smtp-email-sender.ts:43`, from story 6.2. The AI adapter copied the pattern and now allows 64.

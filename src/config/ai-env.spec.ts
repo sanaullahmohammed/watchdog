@@ -10,8 +10,16 @@ const KEY = 'made-up-key-0123456789';
 const TOGETHER =
   'AZURE_AI_FOUNDRY_ENDPOINT and AZURE_AI_FOUNDRY_API_KEY must be set together';
 
+const DEFAULT_CALLS = { perPerson: 20, perOrganization: 40, total: 100 };
+
 const resolved = (raw: object) =>
-  resolveAiSettings({ AI_CALL_TIMEOUT_MS: 45_000, ...raw });
+  resolveAiSettings({
+    AI_CALL_TIMEOUT_MS: 45_000,
+    AI_DAILY_CALLS_PER_PERSON: 20,
+    AI_DAILY_CALLS_PER_ORGANIZATION: 40,
+    AI_DAILY_CALLS_TOTAL: 100,
+    ...raw,
+  });
 
 const set = (overrides: object = {}) => ({
   AZURE_AI_FOUNDRY_ENDPOINT: ENDPOINT,
@@ -58,7 +66,10 @@ describe('resolveAiSettings', () => {
       { AZURE_AI_FOUNDRY_ENDPOINT: '', AZURE_AI_FOUNDRY_API_KEY: '' },
       { AZURE_AI_FOUNDRY_DEPLOYMENT: 'made-up-deployment' },
     ]) {
-      assert.deepEqual(resolved(raw), { callTimeoutMs: 45_000 });
+      assert.deepEqual(resolved(raw), {
+        callTimeoutMs: 45_000,
+        dailyCalls: DEFAULT_CALLS,
+      });
     }
   });
 
@@ -99,12 +110,44 @@ describe('resolveAiSettings', () => {
     });
   }
 
+  it('takes each daily limit from 1 to 2,147,483,647, and maps it to its own field', () => {
+    assert.deepEqual(
+      resolved({
+        AI_DAILY_CALLS_PER_PERSON: 1,
+        AI_DAILY_CALLS_PER_ORGANIZATION: 2_147_483_647,
+        AI_DAILY_CALLS_TOTAL: 7,
+      }).dailyCalls,
+      { perPerson: 1, perOrganization: 2_147_483_647, total: 7 },
+    );
+  });
+
   it('allows a call time from 1 to 300,000, by default 45,000', () => {
     const { AI_CALL_TIMEOUT_MS: time } = aiEnvProperties;
     assert.equal(Value.Default(time, undefined), 45_000);
     for (const ok of [1, 300_000]) assert.ok(Value.Check(time, ok), `${ok}`);
     for (const bad of [0, 300_001, 1.5]) {
       assert.ok(!Value.Check(time, bad), `${bad}`);
+    }
+  });
+
+  it('allows each daily limit as a whole number from 1 to 2,147,483,647', () => {
+    for (const [variable, property] of Object.entries({
+      AI_DAILY_CALLS_PER_PERSON: 'perPerson',
+      AI_DAILY_CALLS_PER_ORGANIZATION: 'perOrganization',
+      AI_DAILY_CALLS_TOTAL: 'total',
+    } as const)) {
+      const limit = aiEnvProperties[variable];
+      assert.equal(
+        Value.Default(limit, undefined),
+        DEFAULT_CALLS[property],
+        variable,
+      );
+      for (const ok of [1, 2_147_483_647]) {
+        assert.ok(Value.Check(limit, ok), `${variable} ${ok}`);
+      }
+      for (const bad of [0, -1, 1.5, 2_147_483_648]) {
+        assert.ok(!Value.Check(limit, bad), `${variable} ${bad}`);
+      }
     }
   });
 });
@@ -131,6 +174,43 @@ async function loaded(variables: Record<string, string>) {
 
 // A few at a time: each case is a process of its own.
 describe('env.ts', { concurrency: 4 }, () => {
+  const CALLS = {
+    AI_DAILY_CALLS_PER_PERSON: '3',
+    AI_DAILY_CALLS_PER_ORGANIZATION: '2147483647',
+    AI_DAILY_CALLS_TOTAL: '1',
+  };
+
+  it('loads the three daily limits, each into its own field', async () => {
+    assert.deepEqual(await loaded(CALLS), {
+      callTimeoutMs: 45_000,
+      dailyCalls: { perPerson: 3, perOrganization: 2_147_483_647, total: 1 },
+    });
+  });
+
+  it('loads the defaults of the three daily limits where none is set', async () => {
+    assert.deepEqual(await loaded({}), {
+      callTimeoutMs: 45_000,
+      dailyCalls: DEFAULT_CALLS,
+    });
+  });
+
+  // One variable for each wrong value, the three in turn.
+  for (const [index, value] of [
+    '0',
+    '-1',
+    '1.5',
+    'word',
+    '',
+    '2147483648',
+  ].entries()) {
+    const variable = Object.keys(CALLS)[index % 3] as string;
+    it(`stops on AI_DAILY_CALLS_* set to ${JSON.stringify(value)}, naming the variable`, async () => {
+      const result = await load({ [variable]: value });
+      assert.equal(result.code, 1, result.output);
+      assert.ok(result.output.includes(variable), result.output);
+    });
+  }
+
   it('loads without the settings, and with empty ones', async () => {
     const empty = {
       AZURE_AI_FOUNDRY_ENDPOINT: '',
@@ -138,7 +218,10 @@ describe('env.ts', { concurrency: 4 }, () => {
       AZURE_AI_FOUNDRY_DEPLOYMENT: '',
     };
     for (const variables of [{}, empty]) {
-      assert.deepEqual(await loaded(variables), { callTimeoutMs: 45_000 });
+      assert.deepEqual(await loaded(variables), {
+        callTimeoutMs: 45_000,
+        dailyCalls: DEFAULT_CALLS,
+      });
     }
   });
 
@@ -156,6 +239,7 @@ describe('env.ts', { concurrency: 4 }, () => {
         deploymentName: 'made-up-deployment',
       },
       callTimeoutMs: 1234,
+      dailyCalls: DEFAULT_CALLS,
     });
   });
 

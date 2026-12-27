@@ -8,6 +8,8 @@ declare global {
     queryBus: CommandBus;
     commandBus: CommandBus;
     eventBus: EventBus;
+    /** The time now. A test replaces it. */
+    clock: () => Date;
   }
 }
 
@@ -35,5 +37,6 @@ export function makeDependencies({
     queryBus: asValue(queryBus),
     commandBus: asValue(commandBus),
     eventBus: asValue(eventBus),
+    clock: asValue(() => new Date()),
   };
 }

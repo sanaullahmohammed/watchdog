@@ -176,6 +176,42 @@ describe('who imports the Azure adapter', () => {
   });
 });
 
+describe('who uses the provider', () => {
+  const GATE = 'src/modules/ai/application/ai-call-gate.service.ts';
+
+  /** Files of `src`, tests aside, that write `name` as code or as a string. */
+  const naming = (name: string) =>
+    filesWhere(
+      (file) =>
+        file.startsWith('src/') &&
+        !isTest(file) &&
+        (identifiers(file).includes(name) || strings(file).includes(name)),
+    );
+
+  it('calls it from the gate alone, and from the connection check', () => {
+    assert.deepEqual(naming('completeStructured'), [
+      'src/ai-check.ts',
+      GATE,
+      // These declare or implement it.
+      'src/modules/ai/domain/llm-provider.port.ts',
+      'src/modules/ai/infrastructure/azure-ai-foundry-provider.ts',
+      'src/modules/ai/infrastructure/unavailable-provider.ts',
+    ]);
+  });
+
+  it('takes it from the container in the gate alone', () => {
+    assert.deepEqual(naming('llmProvider'), [
+      GATE,
+      // These two only ask whether there is a provider.
+      'src/modules/ai/commands/update-ai-settings/update-ai-settings.handler.ts',
+      'src/modules/ai/index.ts',
+      'src/modules/ai/queries/get-ai-settings/get-ai-settings.handler.ts',
+      // The wiring.
+      'src/server/di/index.ts',
+    ]);
+  });
+});
+
 describe('a test that starts a process', () => {
   const SPAWNS = [
     'exec',

@@ -76,6 +76,11 @@ services:
       AZURE_AI_FOUNDRY_API_KEY: ${AZURE_AI_FOUNDRY_API_KEY:-}
       AZURE_AI_FOUNDRY_DEPLOYMENT: ${AZURE_AI_FOUNDRY_DEPLOYMENT:-}
       AI_CALL_TIMEOUT_MS: ${AI_CALL_TIMEOUT_MS:-45000}
+      # The most AI calls a UTC day may hold: by one person, by one
+      # organization, and by the whole server. An empty one takes the default.
+      AI_DAILY_CALLS_PER_PERSON: ${AI_DAILY_CALLS_PER_PERSON:-20}
+      AI_DAILY_CALLS_PER_ORGANIZATION: ${AI_DAILY_CALLS_PER_ORGANIZATION:-40}
+      AI_DAILY_CALLS_TOTAL: ${AI_DAILY_CALLS_TOTAL:-100}
     ports:
       - '127.0.0.1:3000:3000'
     depends_on:
@@ -111,6 +116,11 @@ services:
       AZURE_AI_FOUNDRY_API_KEY: ${AZURE_AI_FOUNDRY_API_KEY:-}
       AZURE_AI_FOUNDRY_DEPLOYMENT: ${AZURE_AI_FOUNDRY_DEPLOYMENT:-}
       AI_CALL_TIMEOUT_MS: ${AI_CALL_TIMEOUT_MS:-45000}
+      # The most AI calls a UTC day may hold: by one person, by one
+      # organization, and by the whole server. An empty one takes the default.
+      AI_DAILY_CALLS_PER_PERSON: ${AI_DAILY_CALLS_PER_PERSON:-20}
+      AI_DAILY_CALLS_PER_ORGANIZATION: ${AI_DAILY_CALLS_PER_ORGANIZATION:-40}
+      AI_DAILY_CALLS_TOTAL: ${AI_DAILY_CALLS_TOTAL:-100}
     depends_on:
       migrate:
         condition: service_completed_successfully

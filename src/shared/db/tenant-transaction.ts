@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Sql } from 'postgres';
 import sql from '@/shared/db/postgres';
 
@@ -90,6 +91,11 @@ function beginOptions({ isolation, readOnly }: TenantTransactionOptions) {
     .join(' ');
 }
 
+type OpenState = { open: boolean; outer?: OpenState };
+
+/** The transaction of each call chain that entered one. */
+const openTransaction = new AsyncLocalStorage<OpenState>();
+
 /**
  * Runs `work` inside a transaction scoped to `orgId`.
  *
@@ -105,9 +111,31 @@ export async function withTenantTransaction<T>(
 ): Promise<T> {
   assertValidBetterAuthOrgId(orgId);
 
-  return sql.begin(beginOptions(options), async (tx) => {
-    const scoped = tx as unknown as Sql;
-    await scoped`select set_config(${CURRENT_ORG_GUC}, ${orgId}, true)`;
-    return work({ sql: scoped, orgId });
-  }) as Promise<T>;
+  // Marked closed as soon as the transaction has ended, so work started
+  // inside it and asked about later is not taken for still within it.
+  const state: OpenState = { open: true, outer: openTransaction.getStore() };
+  return openTransaction.run(state, async () => {
+    try {
+      return (await sql.begin(beginOptions(options), async (tx) => {
+        const scoped = tx as unknown as Sql;
+        await scoped`select set_config(${CURRENT_ORG_GUC}, ${orgId}, true)`;
+        return work({ sql: scoped, orgId });
+      })) as Promise<T>;
+    } finally {
+      state.open = false;
+    }
+  });
+}
+
+/**
+ * Whether the code asking runs inside a `withTenantTransaction`: its own, or
+ * one still open higher up its call chain. A call to a paid model holds a
+ * database connection until it answers, so the AI call gate refuses one made
+ * from here.
+ */
+export function insideTenantTransaction(): boolean {
+  for (let state = openTransaction.getStore(); state; state = state.outer) {
+    if (state.open) return true;
+  }
+  return false;
 }

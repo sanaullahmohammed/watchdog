@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger, FastifyError } from 'fastify';
 import { logMessageOf } from '@/shared/db/sql-debug';
+import { ExceptionBase } from '@/shared/exceptions';
 
 /**
  * How loudly a failed request is logged, decided by who caused it. REST's
@@ -10,7 +11,9 @@ import { logMessageOf } from '@/shared/db/sql-debug';
  * `warn` for a refused credential (401, 403), with no stack: nothing in the
  * server broke, and on a public route anyone can cause one at will. Every miss
  * was once logged at `error` with a stack, so an anonymous caller could write
- * level-50 lines on demand (Epic 3 retrospective, AV-9, R-7).
+ * level-50 lines on demand (Epic 3 retrospective, AV-9, R-7). A 5xx an
+ * exception declares `expected` is logged like the 4xx: the server answers as
+ * it was set up to, such as one without AI (story 7.3).
  *
  * The line's message is never a database error's own text, which can quote a
  * value such as a subscriber's address: a 5xx caused by one says `Database
@@ -27,7 +30,10 @@ export function logFailure(
   statusCode: number,
   correlationId: string,
 ): void {
-  if (statusCode >= 500) {
+  if (
+    statusCode >= 500 &&
+    !(error instanceof ExceptionBase && error.expected)
+  ) {
     log.error({ err: error, correlationId }, logMessageOf(error));
     return;
   }
