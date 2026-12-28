@@ -497,3 +497,11 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
   summary: The email sender leaves out a Node error code of more than 32 characters, such as `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` (33), so a mail server whose certificate cannot be checked fails without a reason in the log.
   evidence: Review Triage Log #3 of that spec. `ERROR_CODE` in `src/modules/notification/infrastructure/smtp-email-sender.ts:43`, from story 6.2. The AI adapter copied the pattern and now allows 64.
   target: Epic 8, together with the other mail settings: allow 64 characters there too, with a test.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-4-draft-an-incident-update.md`
+  summary: The table `ai_drafts` accepts any day as `week_start`, although DOMAIN calls it "the Monday a digest's week begins".
+  evidence: Review Triage Log #5 of that spec. The two `CHECK`s name the kinds and tie each to its keys, and no more. Nothing writes a digest before story 7.12.
+  target: Story 7.12, which writes the first digest: store Mondays only, with a test, and decide whether the table should refuse any other day.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-5-suggest-the-impact-and-the-affected-services.md`
+  summary: Nothing tells a person that `PATCH /api/v1/incidents/:id` and `updateIncident` replace the whole list of affected services. Someone who follows a suggested service by sending only that one removes all the others.
+  evidence: Review Triage Log #5 of that spec. `replaceAffectedServices` in `src/modules/incident/database/incident.repository.ts` deletes what the list leaves out, and neither the route's description nor the SDL says so. Pre-existing; the suggestions of story 7.5 make the mistake more likely.
+  target: Story 7.6, which changes the neighbouring `incident` operations: say it in Swagger and in the GraphQL schema, in words the owner approves.

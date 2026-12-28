@@ -10,6 +10,7 @@ import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
 import {
   hiddenServiceCaveats,
   incidentUpdateAnswer,
+  keptSuggestions,
 } from './draft-incident-update.answer';
 import { buildIncidentUpdatePrompt } from './draft-incident-update.prompt';
 import { draftIncidentUpdateRequestDtoSchema } from './draft-incident-update.schema';
@@ -74,10 +75,13 @@ export default function makeDraftIncidentUpdate({
       const draft: IncidentUpdateDraft = {
         message,
         status,
-        suggestedImpact: null,
-        suggestedServices: [],
+        ...keptSuggestions(
+          answer.value,
+          context.incident.impact,
+          prompt.serviceIds,
+        ),
         caveats: [
-          ...hiddenServiceCaveats(message, context.affectedServices),
+          ...hiddenServiceCaveats(message, context),
           ...prompt.caveats,
           ...caveats,
         ],

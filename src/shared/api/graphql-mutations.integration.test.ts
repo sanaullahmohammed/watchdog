@@ -366,7 +366,14 @@ const registry: Record<string, Entry> = {
   },
   draftIncidentUpdate: {
     query: `mutation ($input: DraftIncidentUpdatePayload!) {
-      draftIncidentUpdate(input: $input) { id message status caveats }
+      draftIncidentUpdate(input: $input) {
+        id
+        message
+        status
+        suggestedImpact { value rationale }
+        suggestedServices { serviceId confidence rationale }
+        caveats
+      }
     }`,
     valid: async () => {
       await switchAi(orgId, true);

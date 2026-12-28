@@ -3,6 +3,11 @@ import type {
   IncidentStatus,
 } from '@/shared/domain/status-inputs';
 
+/** How sure the AI is of a suggested service (AI.md 3.1). */
+export const SUGGESTION_CONFIDENCES = ['low', 'medium', 'high'] as const;
+
+export type SuggestionConfidence = (typeof SUGGESTION_CONFIDENCES)[number];
+
 /** AI.md 3.1: what an incident update draft holds. */
 export interface IncidentUpdateDraft {
   /** Written for customers, at most 4,000 characters. */
@@ -12,7 +17,7 @@ export interface IncidentUpdateDraft {
   suggestedImpact: { value: IncidentImpact; rationale: string } | null;
   suggestedServices: {
     serviceId: string;
-    confidence: 'low' | 'medium' | 'high';
+    confidence: SuggestionConfidence;
     rationale: string;
   }[];
   caveats: string[];
