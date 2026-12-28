@@ -4,10 +4,17 @@ import type { IncidentUpdateDraftResponseDto } from '@/modules/ai/dtos/incident-
 /** One presenter for both surfaces. */
 export function toIncidentUpdateDraftResponse({
   id,
-  draft: { message, status, caveats },
+  draft: { message, status, suggestedImpact, suggestedServices, caveats },
 }: {
   id: string;
   draft: IncidentUpdateDraft;
 }): IncidentUpdateDraftResponseDto {
-  return { id, message, status, caveats };
+  return {
+    id,
+    message,
+    status,
+    suggestedImpact,
+    suggestedServices,
+    caveats,
+  };
 }

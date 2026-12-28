@@ -1,6 +1,7 @@
 import type {
   IncidentContext,
   MonitorContext,
+  ServiceContext,
 } from '@/modules/ai/domain/incident-context.types';
 import {
   publicTimelineEntry,
@@ -30,8 +31,9 @@ interface ServiceRow {
   id: string;
   name: string;
   last_known_status: ServiceStatus;
-  impact: IncidentImpact;
+  impact: IncidentImpact | null;
   visible: boolean;
+  archived: boolean;
 }
 
 interface MonitorRow {
@@ -115,15 +117,14 @@ function toMonitor(row: MonitorRow): MonitorContext {
   };
 }
 
-/** The monitors of the incident's affected services. */
+/** The monitors of every live service, and of an archived one that is affected. */
 function findMonitors(tx: TenantTransaction, incidentId: string) {
   return tx.sql<MonitorRow[]>`
     select m.id, m.service_id, m.type, m.enabled,
       s.archived_at is not null as archived,
       m.last_checked_at, m.consecutive_failures, m.failure_threshold,
       failed.id as check_result_id, failed.error_code
-    from incident_service_impacts i
-    join services s on s.id = i.service_id
+    from services s
     join monitors m on m.service_id = s.id
     left join lateral (
       select c.id, c.error_code
@@ -135,32 +136,54 @@ function findMonitors(tx: TenantTransaction, incidentId: string) {
       order by c.checked_at desc, c.id desc
       limit 1
     ) failed on true
-    where i.incident_id = ${incidentId}
+    where s.archived_at is null
+      or s.id in (
+        select i.service_id from incident_service_impacts i
+        where i.incident_id = ${incidentId}
+      )
   `;
 }
 
-async function findAffectedServices(
+/** Every service of the organization, each in the one list it belongs to. */
+async function findServices(
   tx: TenantTransaction,
   incidentId: string,
-): Promise<IncidentContext['affectedServices']> {
+): Promise<
+  Pick<
+    IncidentContext,
+    'affectedServices' | 'otherServices' | 'archivedNotAffectedNames'
+  >
+> {
   const services = await tx.sql<ServiceRow[]>`
     select s.id, s.name, s.last_known_status, i.impact,
-      ${visibleService(tx, 's')} as visible
-    from incident_service_impacts i
-    join services s on s.id = i.service_id
-    where i.incident_id = ${incidentId}
+      ${visibleService(tx, 's')} as visible,
+      s.archived_at is not null as archived
+    from services s
+    left join incident_service_impacts i
+      on i.service_id = s.id and i.incident_id = ${incidentId}
   `;
-  const monitors = await findMonitors(tx, incidentId);
-  return services.map((service) => ({
-    id: service.id,
-    name: service.name,
-    status: service.last_known_status,
-    impact: service.impact,
-    shownOnPublicPage: service.visible,
-    monitors: monitors
-      .filter((monitor) => monitor.service_id === service.id)
-      .map(toMonitor),
-  }));
+  const monitors = Map.groupBy(
+    await findMonitors(tx, incidentId),
+    (monitor) => monitor.service_id,
+  );
+  const toService = (row: ServiceRow): ServiceContext => ({
+    id: row.id,
+    name: row.name,
+    status: row.last_known_status,
+    shownOnPublicPage: row.visible,
+    monitors: (monitors.get(row.id) ?? []).map(toMonitor),
+  });
+  return {
+    affectedServices: services.flatMap((row) =>
+      row.impact === null ? [] : [{ ...toService(row), impact: row.impact }],
+    ),
+    otherServices: services
+      .filter((row) => row.impact === null && !row.archived)
+      .map(toService),
+    archivedNotAffectedNames: services
+      .filter((row) => row.impact === null && row.archived)
+      .map((row) => row.name),
+  };
 }
 
 export default function incidentContextRepository() {
@@ -175,7 +198,7 @@ export default function incidentContextRepository() {
       return {
         incident,
         entries: await latestPublicEntries(tx, incidentId),
-        affectedServices: await findAffectedServices(tx, incidentId),
+        ...(await findServices(tx, incidentId)),
       };
     },
   };

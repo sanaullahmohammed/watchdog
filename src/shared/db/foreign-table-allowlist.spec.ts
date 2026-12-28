@@ -61,9 +61,10 @@ const OWNED: Readonly<Record<string, readonly string[]>> = {
  * interpolates `visibleService` must list `services`.
  */
 const FOREIGN: Readonly<Record<string, readonly string[]>> = {
-  // What a draft of an incident update is written from (story 7.4): the
-  // incident, its public timeline entries and affected services, and their
-  // monitors with the latest failed check of each.
+  // What a draft of an incident update is written from (stories 7.4 and 7.5):
+  // the incident, its public timeline entries, its affected services and the
+  // organization's other live ones, and their monitors with the latest failed
+  // check of each.
   ai: [
     'incidents',
     'incident_updates',

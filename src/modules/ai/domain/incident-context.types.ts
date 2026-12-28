@@ -27,16 +27,26 @@ export interface IncidentContext {
     at: Date;
   }[];
   affectedServices: AffectedServiceContext[];
+  /** The organization's other live services, which the AI may suggest. */
+  otherServices: ServiceContext[];
+  /**
+   * The names of the organization's other archived services. They are never
+   * sent, only looked for in the drafted message.
+   */
+  archivedNotAffectedNames: string[];
 }
 
-export interface AffectedServiceContext {
+export interface ServiceContext {
   id: string;
   name: string;
   status: ServiceStatus;
-  /** How hard this incident hits it. It orders the services and is not sent. */
-  impact: IncidentImpact;
   shownOnPublicPage: boolean;
   monitors: MonitorContext[];
+}
+
+export interface AffectedServiceContext extends ServiceContext {
+  /** How hard this incident hits it. It orders the services and is not sent. */
+  impact: IncidentImpact;
 }
 
 export interface MonitorContext {
