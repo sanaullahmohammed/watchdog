@@ -2,11 +2,16 @@ import type {
   IncidentRepository,
   ListIncidentsFilter,
 } from '@/modules/incident/database/incident.repository.port';
+import type { DraftToAccept } from '@/modules/incident/domain/ai-draft';
 import type {
   IncidentEntity,
   UpdateIncidentProps,
 } from '@/modules/incident/domain/incident.domain';
-import { UnknownAffectedServiceError } from '@/modules/incident/domain/incident.errors';
+import {
+  AiDraftNotFoundError,
+  AiDraftUsedError,
+  UnknownAffectedServiceError,
+} from '@/modules/incident/domain/incident.errors';
 import type {
   IncidentImpact,
   IncidentStatus,
@@ -222,18 +227,47 @@ export default function incidentRepository({
         status: IncidentStatus;
         message: string;
         createdByUserId: string | null;
+        aiDraftId?: string;
       },
     ) {
-      const rows = await tx.sql<{ id: string }[]>`
-        insert into incident_updates (
-          org_id, incident_id, status, message, created_by_user_id
-        ) values (
-          ${entry.orgId}, ${entry.incidentId}, ${entry.status},
-          ${entry.message}, ${entry.createdByUserId}
-        )
-        returning id
+      try {
+        const rows = await tx.sql<{ id: string }[]>`
+          insert into incident_updates (
+            org_id, incident_id, status, message, created_by_user_id,
+            ai_draft_id
+          ) values (
+            ${entry.orgId}, ${entry.incidentId}, ${entry.status},
+            ${entry.message}, ${entry.createdByUserId},
+            ${entry.aiDraftId ?? null}
+          )
+          returning id
+        `;
+        return rows[0].id;
+      } catch (error) {
+        // By the key's name: a missing account fails with the same code as a
+        // draft deleted since it was read, and the unique index catches the
+        // post that read the draft at the same moment.
+        const key = (error as { constraint_name?: string }).constraint_name;
+        if (key === 'incident_updates_ai_draft_fkey') {
+          throw new AiDraftNotFoundError(entry.aiDraftId);
+        }
+        if (key === 'incident_updates_ai_draft_uk') {
+          throw new AiDraftUsedError();
+        }
+        throw error;
+      }
+    },
+
+    async findAiDraft(tx: TenantTransaction, id: string) {
+      const [draft] = await tx.sql<DraftToAccept[]>`
+        select kind, incident_id as "incidentId",
+               exists (
+                 select 1 from incident_updates where ai_draft_id = ai_drafts.id
+               ) as used
+        from ai_drafts
+        where id = ${id}
       `;
-      return rows[0].id;
+      return draft;
     },
 
     async findById(

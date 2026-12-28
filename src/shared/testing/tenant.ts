@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { FastifyInstance } from 'fastify';
 import sql from '@/shared/db/postgres';
+import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 
 /**
  * Scaffolding every integration suite needs: a signed-in operator who owns an
@@ -99,3 +100,11 @@ export async function addMember(
 
   return JSON.parse(accepted.body).member.id as string;
 }
+
+/** Every row of a table that the organization can read, as plain arrays. */
+export const rowsOf = async (orgId: string, table: string) => [
+  ...(await withTenantTransaction(
+    orgId,
+    ({ sql: tx }) => tx`select * from ${tx(table)} t order by t::text`,
+  )),
+];

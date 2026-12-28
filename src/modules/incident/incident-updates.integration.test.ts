@@ -213,6 +213,7 @@ describe('Story 2.10: post an incident update', () => {
     assert.deepEqual(
       columns.map((c) => c.column_name),
       [
+        'ai_draft_id',
         'created_at',
         'created_by_user_id',
         'id',

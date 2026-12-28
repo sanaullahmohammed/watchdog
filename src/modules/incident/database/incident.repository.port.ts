@@ -1,3 +1,4 @@
+import type { DraftToAccept } from '@/modules/incident/domain/ai-draft';
 import type {
   IncidentEntity,
   UpdateIncidentProps,
@@ -85,8 +86,14 @@ export interface IncidentRepository {
       status: IncidentStatus;
       message: string;
       createdByUserId: string | null;
+      aiDraftId?: string;
     },
   ): Promise<string>;
+  /** Undefined where this organization has no draft of that id. */
+  findAiDraft(
+    tx: TenantTransaction,
+    id: string,
+  ): Promise<DraftToAccept | undefined>;
   replaceAffectedServices(
     tx: TenantTransaction,
     incident: IncidentEntity,

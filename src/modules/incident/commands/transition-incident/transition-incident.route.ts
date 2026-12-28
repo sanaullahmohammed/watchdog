@@ -32,6 +32,7 @@ export default async function transitionIncident(
             id: req.params.id,
             status: req.body.status,
             message: req.body.message,
+            aiDraftId: req.body.aiDraftId,
             orgId: context.orgId,
             userId: context.userId,
           }),

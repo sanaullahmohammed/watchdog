@@ -24,6 +24,7 @@ export default async function postIncidentUpdateResolver(
           postIncidentUpdateCommand({
             incidentId: args.id,
             message: args.input.message,
+            aiDraftId: args.input.aiDraftId,
             orgId: context.orgId,
             userId: context.userId,
           }),
