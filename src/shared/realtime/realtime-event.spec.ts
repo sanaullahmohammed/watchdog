@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import { describe, it } from 'node:test';
 import ts from 'typescript';
 import type { CommandCreator } from '@/shared/cqrs/bus.types';
+import * as aiEvents from '@/shared/events/ai.events';
 import * as incidentEvents from '@/shared/events/incident.events';
 import * as maintenanceEvents from '@/shared/events/maintenance.events';
 import * as monitorEvents from '@/shared/events/monitor.events';
@@ -82,6 +83,7 @@ const BRIDGED_OPTIONAL = ['uptime.rollup_refreshed'];
 /** Every creator `src/shared/events/` exports, by its export name. */
 const EXPORTED_CREATORS: ReadonlyMap<string, CommandCreator<unknown>> = new Map(
   [
+    aiEvents,
     incidentEvents,
     maintenanceEvents,
     monitorEvents,
@@ -99,6 +101,7 @@ const EXPORTED_CREATORS: ReadonlyMap<string, CommandCreator<unknown>> = new Map(
 
 /** The event modules imported above. A new one must be added there, and to the catalog checks. */
 const IMPORTED_EVENT_FILES = [
+  'ai.events.ts',
   'incident.events.ts',
   'maintenance.events.ts',
   'monitor.events.ts',

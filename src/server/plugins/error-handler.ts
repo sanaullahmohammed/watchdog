@@ -1,6 +1,7 @@
 import { STATUS_CODES } from 'node:http';
 import type { FastifyError, FastifyErrorCodes, FastifyInstance } from 'fastify';
 import fp from 'fastify-plugin';
+import { AiLimitReachedError } from '@/modules/ai/domain/ai.errors';
 import { isRequestRefusal, logFailure } from '@/server/error-logging';
 import {
   type ApiErrorResponse,
@@ -44,6 +45,9 @@ async function errorHandlerPlugin(fastify: FastifyInstance) {
 
     if (error instanceof ExceptionBase) {
       logFailure(request.log, error, error.statusCode, correlationId);
+      if (error instanceof AiLimitReachedError) {
+        res.header('retry-after', error.retryAfterSeconds);
+      }
       return res.status(error.statusCode).send({
         statusCode: error.statusCode,
         message: error.message,

@@ -19,6 +19,19 @@ import {
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import {
+  type AiCaller,
+  type AiScope,
+  aiCounts,
+  aiScopeId,
+  deleteAiCounts,
+  AI_LIMITS as LIMITS,
+  NO_AI_CALLS as NONE,
+  ONE_AI_CALL as ONE,
+  AI_SCOPES as SCOPES,
+  setAiCount,
+  switchAi,
+} from '@/shared/testing/ai';
 import { testClock } from '@/shared/testing/clock';
 import { gql } from '@/shared/testing/graphql';
 import { FakeLlmProvider } from '@/shared/testing/llm';
@@ -44,9 +57,6 @@ const LIMIT_TEXTS = {
   server:
     "This server's daily limit of AI calls (100) is reached. It ends at midnight UTC.",
 };
-const LIMITS = { person: 20, organization: 40, server: 100 };
-type Scope = keyof typeof LIMITS;
-const SCOPES = Object.keys(LIMITS) as Scope[];
 
 const clock = testClock();
 const logs = captureLogs();
@@ -122,15 +132,6 @@ async function newOperator() {
   return { ...operator, email: `${label}@example.test` };
 }
 
-const switchAi = (orgId: string, on: boolean) =>
-  withTenantTransaction(orgId, async ({ sql: tx }) => {
-    await tx`
-      insert into ai_settings (org_id, enabled_at)
-      values (${orgId}, ${on ? new Date() : null})
-      on conflict (org_id) do update set enabled_at = excluded.enabled_at
-    `;
-  });
-
 /** An operator whose organization has switched AI on. */
 async function newCaller() {
   const operator = await newOperator();
@@ -138,40 +139,15 @@ async function newCaller() {
   return operator;
 }
 
-type Caller = { orgId: string; userId: string };
+const counts = (caller: AiCaller) => aiCounts(clock.day(), caller);
 
-const scopeId = (scope: Scope, { orgId, userId }: Caller) =>
-  ({ person: userId, organization: orgId, server: '' })[scope];
-
-/** The three counts of the clock's day; 0 where there is no row. */
-async function counts(caller: Caller) {
-  const found = { person: 0, organization: 0, server: 0 };
-  for (const scope of SCOPES) {
-    const [row] = await sql<{ calls: number }[]>`
-      select calls from ai_usage
-      where scope = ${scope} and scope_id = ${scopeId(scope, caller)}
-        and day = ${clock.day()}
-    `;
-    found[scope] = row?.calls ?? 0;
-  }
-  return found;
-}
-
-async function setCount(scope: Scope, caller: Caller, calls: number) {
-  await sql`
-    insert into ai_usage (scope, scope_id, day, calls)
-    values (${scope}, ${scopeId(scope, caller)}, ${clock.day()}, ${calls})
-    on conflict (scope, scope_id, day) do update set calls = excluded.calls
-  `;
-}
-
-const NONE = { person: 0, organization: 0, server: 0 };
-const ONE = { person: 1, organization: 1, server: 1 };
+const setCount = (scope: AiScope, caller: AiCaller, calls: number) =>
+  setAiCount(clock.day(), scope, caller, calls);
 
 /** The same call over REST and over GraphQL, as each answers it. */
 async function overBoth(
   on: FastifyInstance,
-  operator: Caller & { cookie: string },
+  operator: AiCaller & { cookie: string },
   probe: Partial<Probe> = {},
 ) {
   const input = { orgId: operator.orgId, userId: operator.userId, ...probe };
@@ -199,15 +175,16 @@ async function overBoth(
 
 async function expectBoth(
   on: FastifyInstance,
-  operator: Caller & { cookie: string },
+  operator: AiCaller & { cookie: string },
   status: number,
   message: string,
   probe: Partial<Probe> = {},
+  retryAfter?: string,
 ) {
   const { rest, graphql, ids } = await overBoth(on, operator, probe);
   assert.equal(rest.statusCode, status, rest.body);
   assert.equal(JSON.parse(rest.body).message, message);
-  assert.equal(rest.headers['retry-after'], undefined);
+  assert.equal(rest.headers['retry-after'], retryAfter);
   assert.equal(graphql.body.errors?.[0]?.message, message);
   return ids;
 }
@@ -254,7 +231,7 @@ beforeEach(() => {
 after(async () => {
   Object.assign(env.ai, ai);
   try {
-    await sql`delete from ai_usage where day::text in ${sql([...clock.days])}`;
+    await deleteAiCounts(clock.days);
     for (const id of orgIds)
       await sql`delete from "organization" where "id" = ${id}`;
     for (const id of userIds) await sql`delete from "user" where "id" = ${id}`;
@@ -447,7 +424,8 @@ describe('a call that is refused', () => {
       await setCount(scope, caller, LIMITS[scope]);
       await assert.rejects(call(app, caller), refused(86_400));
       clock.at('23:59:30.000');
-      await expectBoth(app, caller, 429, LIMIT_TEXTS[scope]);
+      // The seconds from 23:59:30 to midnight.
+      await expectBoth(app, caller, 429, LIMIT_TEXTS[scope], {}, '30');
       assert.deepEqual(await counts(caller), before);
       assert.equal(fake.requests.length, 0);
 
@@ -479,7 +457,7 @@ describe('a call that is refused', () => {
 });
 
 describe('several calls for the last place', () => {
-  const RACES: [Scope, () => Promise<Caller[]>][] = [
+  const RACES: [AiScope, () => Promise<AiCaller[]>][] = [
     [
       'person',
       async () => {
@@ -508,13 +486,13 @@ describe('several calls for the last place', () => {
   for (const [scope, callers] of RACES) {
     it(`sends exactly one of them at the ${scope}'s limit`, async () => {
       const three = await callers();
-      const first = three[0] as Caller;
+      const first = three[0] as AiCaller;
       await setCount(scope, first, LIMITS[scope] - 1);
       const held = await holdTransaction(
         first.orgId,
         (tx) => tx`
           select 1 from ai_usage
-          where scope = ${scope} and scope_id = ${scopeId(scope, first)}
+          where scope = ${scope} and scope_id = ${aiScopeId(scope, first)}
             and day = ${clock.day()}
           for update
         `,
@@ -537,8 +515,8 @@ describe('several calls for the last place', () => {
         assert.equal(reason.message, LIMIT_TEXTS[scope]);
       }
       // Each distinct person, organization and server, with what was there.
-      const sum = async (of: Scope) => {
-        const ids = [...new Set(three.map((one) => scopeId(of, one)))];
+      const sum = async (of: AiScope) => {
+        const ids = [...new Set(three.map((one) => aiScopeId(of, one)))];
         const [{ calls: total }] = await sql<{ calls: number }[]>`
           select coalesce(sum(calls), 0)::int as calls from ai_usage
           where scope = ${of} and scope_id in ${sql(ids)} and day = ${clock.day()}
@@ -647,7 +625,7 @@ describe('a call that was sent', () => {
   });
 
   /** Calls over REST, and returns the answer, the request's line and the gate's. */
-  async function send(caller: Caller) {
+  async function send(caller: AiCaller) {
     const id = `rid-${randomBytes(6).toString('hex')}`;
     const from = logs.lines.length;
     const response = await app.inject({
