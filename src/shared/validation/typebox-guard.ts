@@ -27,7 +27,12 @@ const MAX_NAMED_FIELDS = 10;
 
 const validators = new WeakMap<object, ValidateFunction>();
 
-function validatorFor(schema: TSchema): ValidateFunction {
+/**
+ * The validator of `schema`, which takes a value as it arrived. A route uses it
+ * as its `validatorCompiler` where Fastify's own coercion would change what the
+ * caller said, such as a `null` into an empty text.
+ */
+export function validatorFor(schema: TSchema): ValidateFunction {
   let validate = validators.get(schema);
   if (!validate) {
     validate = ajv.compile(schema);

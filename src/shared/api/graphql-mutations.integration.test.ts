@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
+import { asValue } from 'awilix';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import { deleteAiCounts, switchAi } from '@/shared/testing/ai';
+import { testClock } from '@/shared/testing/clock';
 import {
   createMonitor,
   createService,
@@ -13,6 +16,7 @@ import {
   scheduleMaintenance,
 } from '@/shared/testing/fixtures';
 import { type GraphqlResult, gql } from '@/shared/testing/graphql';
+import { FakeLlmProvider } from '@/shared/testing/llm';
 import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
 
 /**
@@ -27,6 +31,7 @@ import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
 
 const tag = `mut-${randomBytes(4).toString('hex')}`;
 const HOUR = 60 * 60 * 1000;
+const clock = testClock();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 let app: FastifyInstance;
@@ -359,17 +364,43 @@ const registry: Record<string, Entry> = {
           tx`select * from ai_settings where org_id = ${orgId}`,
       ),
   },
+  draftIncidentUpdate: {
+    query: `mutation ($input: DraftIncidentUpdatePayload!) {
+      draftIncidentUpdate(input: $input) { id message status caveats }
+    }`,
+    valid: async () => {
+      await switchAi(orgId, true);
+      return { input: { incidentId: await declareIncident(app, cookie) } };
+    },
+    returns: 'object',
+    invalid: async () => ({
+      input: {
+        incidentId: await declareIncident(app, cookie),
+        note: 'x'.repeat(2001),
+      },
+    }),
+    field: 'note',
+    snapshot: count('ai_drafts'),
+  },
 };
 
 describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
   before(async () => {
     app = await buildApp({ logger: false });
+    // A made-up AI, whose calls are counted on a day of this file's own.
+    app.diContainer.register({
+      llmProvider: asValue(
+        new FakeLlmProvider(() => ({ message: 'Drafted.', caveats: [] })),
+      ),
+      clock: asValue(clock.now),
+    });
     await app.ready();
     ({ cookie, userId, orgId } = await signUpWithOrg(app, tag));
   });
 
   after(async () => {
     await app.eventBus.drain();
+    await deleteAiCounts(clock.days);
     await sql`delete from "organization" where "id" = ${orgId}`;
     await sql`delete from "user" where "id" = ${userId}`;
     await app.close();

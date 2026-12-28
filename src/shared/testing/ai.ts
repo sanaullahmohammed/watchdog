@@ -1,0 +1,61 @@
+import sql from '@/shared/db/postgres';
+import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+
+/**
+ * What a suite that calls the AI needs: the switch, and the counts of its
+ * clock's days (`testClock`), whose rows it deletes afterwards.
+ */
+
+/** The daily limits as the config sets them by default. */
+export const AI_LIMITS = { person: 20, organization: 40, server: 100 };
+export type AiScope = keyof typeof AI_LIMITS;
+export const AI_SCOPES = Object.keys(AI_LIMITS) as AiScope[];
+
+export const NO_AI_CALLS = { person: 0, organization: 0, server: 0 };
+export const ONE_AI_CALL = { person: 1, organization: 1, server: 1 };
+
+export type AiCaller = { orgId: string; userId: string };
+
+export const switchAi = (orgId: string, on: boolean) =>
+  withTenantTransaction(orgId, async ({ sql: tx }) => {
+    await tx`
+      insert into ai_settings (org_id, enabled_at)
+      values (${orgId}, ${on ? new Date() : null})
+      on conflict (org_id) do update set enabled_at = excluded.enabled_at
+    `;
+  });
+
+/** Whose count of a scope is the caller's. */
+export const aiScopeId = (scope: AiScope, { orgId, userId }: AiCaller) =>
+  ({ person: userId, organization: orgId, server: '' })[scope];
+
+/** The three counts of `day`; 0 where there is no row. */
+export async function aiCounts(day: string, caller: AiCaller) {
+  const found = { ...NO_AI_CALLS };
+  for (const scope of AI_SCOPES) {
+    const [row] = await sql<{ calls: number }[]>`
+      select calls from ai_usage
+      where scope = ${scope} and scope_id = ${aiScopeId(scope, caller)}
+        and day = ${day}
+    `;
+    found[scope] = row?.calls ?? 0;
+  }
+  return found;
+}
+
+export async function setAiCount(
+  day: string,
+  scope: AiScope,
+  caller: AiCaller,
+  calls: number,
+) {
+  await sql`
+    insert into ai_usage (scope, scope_id, day, calls)
+    values (${scope}, ${aiScopeId(scope, caller)}, ${day}, ${calls})
+    on conflict (scope, scope_id, day) do update set calls = excluded.calls
+  `;
+}
+
+export async function deleteAiCounts(days: ReadonlySet<string>) {
+  await sql`delete from ai_usage where day::text in ${sql([...days])}`;
+}
