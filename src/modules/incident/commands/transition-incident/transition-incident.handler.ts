@@ -1,5 +1,9 @@
 import { incidentActionCreator } from '@/modules/incident';
 import {
+  assertDraftUsable,
+  assertMayNameDraft,
+} from '@/modules/incident/domain/ai-draft';
+import {
   assertTransition,
   resolutionEventName,
 } from '@/modules/incident/domain/incident.state-machine';
@@ -30,6 +34,7 @@ export const transitionIncidentCommand = incidentActionCreator<{
   userId: string | null;
   /** The timeline entry's text. A default is written when absent. */
   message?: string | null;
+  aiDraftId?: string;
 }>('transition');
 
 export default function makeTransitionIncident({
@@ -43,12 +48,14 @@ export default function makeTransitionIncident({
     }: ReturnType<
       typeof transitionIncidentCommand
     >): TransitionIncidentCommandResult {
-      const { orgId, id, status, userId, message } = payload;
+      const { orgId, id, status, userId, message, aiDraftId } = payload;
       assertUuid(id, 'id');
       assertMatchesSchema(transitionIncidentRequestDtoSchema, {
         status,
         message,
+        aiDraftId,
       });
+      if (aiDraftId !== undefined) assertMayNameDraft(message, userId);
 
       const { from, incident, updateId } = await withTenantTransaction(
         orgId,
@@ -64,6 +71,12 @@ export default function makeTransitionIncident({
           });
           if (!current) {
             throw new NotFoundException(`Incident ${id} not found`);
+          }
+          // Before the state machine: the same move sent twice then hears that
+          // the draft is used, not that the move is illegal.
+          if (aiDraftId !== undefined) {
+            const draft = await incidentRepository.findAiDraft(tx, aiDraftId);
+            assertDraftUsable(draft, aiDraftId, current.id);
           }
 
           // Legality is decided by the state machine, not here, and it throws
@@ -83,6 +96,7 @@ export default function makeTransitionIncident({
             status: moved.status,
             message: timelineEntryMessage(message, current.status, status),
             createdByUserId: userId,
+            aiDraftId,
           });
 
           return { from: current.status, incident: moved, updateId };

@@ -25,6 +25,7 @@ export default async function transitionIncidentResolver(
             id: args.id,
             status: args.input.status,
             message: args.input.message,
+            aiDraftId: args.input.aiDraftId,
             orgId: context.orgId,
             userId: context.userId,
           }),

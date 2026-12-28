@@ -59,3 +59,26 @@ export async function setAiCount(
 export async function deleteAiCounts(days: ReadonlySet<string>) {
   await sql`delete from ai_usage where day::text in ${sql([...days])}`;
 }
+
+/**
+ * A draft row as `watchdog_app` would write it, with `row`'s columns. Returns
+ * its id. postgres.js asks the server for each column's type, so an object is
+ * stored as jsonb without `tx.json`.
+ */
+export async function insertAiDraft(orgId: string, row: object) {
+  const [draft] = await withTenantTransaction(
+    orgId,
+    ({ sql: tx }) => tx<{ id: string }[]>`
+      insert into ai_drafts ${tx({
+        org_id: orgId,
+        content: {},
+        sources: [],
+        provider: 'azure-ai-foundry',
+        deployment: 'made-up',
+        ...row,
+      })}
+      returning id
+    `,
+  );
+  return draft.id;
+}

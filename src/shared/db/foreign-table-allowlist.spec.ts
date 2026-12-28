@@ -73,7 +73,8 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
     'monitors',
     'check_results',
   ],
-  incident: [],
+  // Posting reads the AI draft that the text began as (story 7.6).
+  incident: ['ai_drafts'],
   maintenance: [],
   notification: [
     // The subscribe route resolves the organization by slug.

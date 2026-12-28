@@ -1,4 +1,5 @@
 import { type Static, Type } from 'typebox';
+import { AI_DRAFT_ID_ON_MOVE_WORDS } from '@/modules/incident/domain/ai-draft';
 import {
   INCIDENT_STATUSES,
   type IncidentStatus,
@@ -17,8 +18,11 @@ export const transitionIncidentRequestDtoSchema = Type.Object({
       minLength: 1,
       maxLength: 4000,
       description:
-        'The timeline entry this transition appends; a default is written when absent',
+        'The timeline entry this transition appends; a default is written when absent. Required when aiDraftId is given.',
     }),
+  ),
+  aiDraftId: Type.Optional(
+    Type.String({ format: 'uuid', description: AI_DRAFT_ID_ON_MOVE_WORDS }),
   ),
 });
 

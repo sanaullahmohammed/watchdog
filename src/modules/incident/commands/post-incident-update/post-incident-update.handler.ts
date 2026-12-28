@@ -1,4 +1,8 @@
 import { incidentActionCreator } from '@/modules/incident';
+import {
+  assertDraftUsable,
+  assertMayNameDraft,
+} from '@/modules/incident/domain/ai-draft';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import { incidentUpdatePostedEvent } from '@/shared/events/incident.events';
 import { NotFoundException } from '@/shared/exceptions';
@@ -15,6 +19,7 @@ export const postIncidentUpdateCommand = incidentActionCreator<{
   incidentId: string;
   message: string;
   userId: string | null;
+  aiDraftId?: string;
 }>('update_posted');
 
 export default function makePostIncidentUpdate({
@@ -28,9 +33,13 @@ export default function makePostIncidentUpdate({
     }: ReturnType<
       typeof postIncidentUpdateCommand
     >): PostIncidentUpdateCommandResult {
-      const { orgId, incidentId, message, userId } = payload;
+      const { orgId, incidentId, message, userId, aiDraftId } = payload;
       assertUuid(incidentId, 'id');
-      assertMatchesSchema(postIncidentUpdateRequestDtoSchema, { message });
+      assertMatchesSchema(postIncidentUpdateRequestDtoSchema, {
+        message,
+        aiDraftId,
+      });
+      if (aiDraftId !== undefined) assertMayNameDraft(message, userId);
 
       const updateId = await withTenantTransaction(orgId, async (tx) => {
         // `share` waits for any in-flight transition to commit, so the status
@@ -42,6 +51,10 @@ export default function makePostIncidentUpdate({
         if (!incident) {
           throw new NotFoundException(`Incident ${incidentId} not found`);
         }
+        if (aiDraftId !== undefined) {
+          const draft = await incidentRepository.findAiDraft(tx, aiDraftId);
+          assertDraftUsable(draft, aiDraftId, incident.id);
+        }
 
         // The status is taken from the incident inside this transaction, not
         // from the caller, so the timeline reads correctly after the incident
@@ -52,6 +65,7 @@ export default function makePostIncidentUpdate({
           status: incident.status,
           message,
           createdByUserId: userId,
+          aiDraftId,
         });
       });
 

@@ -31,6 +31,7 @@ export default async function postIncidentUpdate(
           postIncidentUpdateCommand({
             incidentId: req.params.id,
             message: req.body.message,
+            aiDraftId: req.body.aiDraftId,
             orgId: context.orgId,
             userId: context.userId,
           }),

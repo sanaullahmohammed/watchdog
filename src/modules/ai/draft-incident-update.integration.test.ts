@@ -18,6 +18,7 @@ import * as incidentEvents from '@/shared/events/incident.events';
 import {
   aiCounts,
   deleteAiCounts,
+  insertAiDraft,
   NO_AI_CALLS,
   ONE_AI_CALL,
   setAiCount,
@@ -40,7 +41,7 @@ import {
 } from '@/shared/testing/fixtures';
 import { gql } from '@/shared/testing/graphql';
 import { FakeLlmProvider } from '@/shared/testing/llm';
-import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
+import { rowsOf, signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
 
 /**
  * Story 7.4: a draft of an incident's next update, over REST and GraphQL, with
@@ -232,14 +233,6 @@ function dataOf(sent: LlmStructuredRequest<unknown> | undefined) {
   assert.ok(content.startsWith(`${DATA_LINE}\n`), content.slice(0, 100));
   return JSON.parse(content.slice(DATA_LINE.length + 1));
 }
-
-/** Every row of a table that the organization can read, as plain arrays. */
-const rowsOf = async (orgId: string, table: string) => [
-  ...(await withTenantTransaction(
-    orgId,
-    ({ sql: tx }) => tx`select * from ${tx(table)} t order by t::text`,
-  )),
-];
 
 const draftRows = (orgId: string) => rowsOf(orgId, 'ai_drafts');
 
@@ -1993,20 +1986,6 @@ describe('while the AI writes', () => {
 });
 
 describe('the table of drafts', () => {
-  /** A draft row as `watchdog_app` would write it, with `changes`. */
-  const insert = (orgId: string, row: object) =>
-    withTenantTransaction(orgId, async ({ sql: tx }) => {
-      await tx`
-        insert into ai_drafts ${tx({
-          content: '{}',
-          sources: '[]',
-          provider: 'azure-ai-foundry',
-          deployment: 'made-up',
-          ...row,
-        } as Record<string, string>)}
-      `;
-    });
-
   async function twoOrganizations() {
     const own = await newOperator();
     const other = await newOperator();
@@ -2028,7 +2007,7 @@ describe('the table of drafts', () => {
       { kind: 'postmortem', incident_id: incidentId },
       { kind: 'weekly_digest', week_start },
     ]) {
-      await insert(org_id, { org_id, ...row });
+      await insertAiDraft(org_id, { org_id, ...row });
     }
     for (const row of [
       { kind: 'incident_update' },
@@ -2040,7 +2019,7 @@ describe('the table of drafts', () => {
       { kind: 'other', incident_id: incidentId },
     ]) {
       await assert.rejects(
-        insert(org_id, { org_id, ...row }),
+        insertAiDraft(org_id, { org_id, ...row }),
         { code: '23514' },
         JSON.stringify(row),
       );
@@ -2051,17 +2030,19 @@ describe('the table of drafts', () => {
     const { own, other, theirs } = await twoOrganizations();
     const row = { kind: 'incident_update', incident_id: theirs };
 
-    await assert.rejects(insert(own.orgId, { org_id: own.orgId, ...row }), {
-      code: '23503',
-    });
-    await assert.rejects(insert(own.orgId, { org_id: other.orgId, ...row }), {
-      code: '42501',
-    });
+    await assert.rejects(
+      insertAiDraft(own.orgId, { org_id: own.orgId, ...row }),
+      { code: '23503' },
+    );
+    await assert.rejects(
+      insertAiDraft(own.orgId, { org_id: other.orgId, ...row }),
+      { code: '42501' },
+    );
   });
 
   it('lets no draft be altered, and lets one be deleted', async () => {
     const { own, incidentId } = await twoOrganizations();
-    await insert(own.orgId, {
+    await insertAiDraft(own.orgId, {
       org_id: own.orgId,
       kind: 'incident_update',
       incident_id: incidentId,
@@ -2082,7 +2063,7 @@ describe('the table of drafts', () => {
 
   it("stays without its author when that person's account is deleted", async () => {
     const { own, other, incidentId } = await twoOrganizations();
-    await insert(own.orgId, {
+    await insertAiDraft(own.orgId, {
       org_id: own.orgId,
       kind: 'incident_update',
       incident_id: incidentId,

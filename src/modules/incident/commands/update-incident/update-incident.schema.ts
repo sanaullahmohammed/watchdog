@@ -8,6 +8,10 @@ const impactSchema = Type.Unsafe<IncidentImpact>(
   Type.String({ enum: [...INCIDENT_IMPACTS] }),
 );
 
+/** The words of `affectedServices`, for Swagger and the SDL. */
+export const AFFECTED_SERVICES_WORDS =
+  'Replaces the whole list: a service that is not in it is removed. Leave the field out to keep the list as it is.';
+
 /**
  * Edits that carry no status change. `status` is absent on purpose: moving an
  * incident along its lifecycle goes through the transition command, where the
@@ -22,6 +26,7 @@ export const updateIncidentRequestDtoSchema = Type.Object({
         serviceId: Type.String({ format: 'uuid' }),
         impact: impactSchema,
       }),
+      { description: AFFECTED_SERVICES_WORDS },
     ),
   ),
 });
