@@ -31,6 +31,22 @@ export class AiNotSwitchedOnError extends ConflictException {
   }
 }
 
+export class IncidentNotResolvedError extends ConflictException {
+  constructor() {
+    super(
+      'This incident is not resolved yet. A postmortem can be drafted once it is.',
+    );
+  }
+}
+
+export class DraftIncidentDismissedError extends ConflictException {
+  constructor() {
+    super(
+      'This draft incident was dismissed, so there is nothing to write a postmortem about.',
+    );
+  }
+}
+
 /** Whose limit, as a caller reads it. */
 const LIMIT_OF = {
   person: 'Your',

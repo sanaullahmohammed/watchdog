@@ -14,6 +14,7 @@ import {
   createServiceGroup,
   declareIncident,
   scheduleMaintenance,
+  transitionIncident,
 } from '@/shared/testing/fixtures';
 import { type GraphqlResult, gql } from '@/shared/testing/graphql';
 import { FakeLlmProvider } from '@/shared/testing/llm';
@@ -389,6 +390,30 @@ const registry: Record<string, Entry> = {
     field: 'note',
     snapshot: count('ai_drafts'),
   },
+  draftPostmortem: {
+    query: `mutation ($input: DraftPostmortemPayload!) {
+      draftPostmortem(input: $input) {
+        id
+        summary
+        impact
+        timeline { incidentUpdateId at description }
+        rootCause
+        resolution
+        followUps { title priority }
+        caveats
+      }
+    }`,
+    valid: async () => {
+      await switchAi(orgId, true);
+      const incidentId = await declareIncident(app, cookie);
+      await transitionIncident(app, cookie, incidentId, 'resolved');
+      return { input: { incidentId } };
+    },
+    returns: 'object',
+    invalid: async () => ({ input: { incidentId: 'not-a-uuid' } }),
+    field: 'incidentId',
+    snapshot: count('ai_drafts'),
+  },
 };
 
 describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
@@ -397,7 +422,16 @@ describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
     // A made-up AI, whose calls are counted on a day of this file's own.
     app.diContainer.register({
       llmProvider: asValue(
-        new FakeLlmProvider(() => ({ message: 'Drafted.', caveats: [] })),
+        new FakeLlmProvider(({ purpose }) =>
+          purpose === 'postmortem-draft'
+            ? {
+                summary: 'Drafted.',
+                impact: 'Drafted.',
+                resolution: 'Drafted.',
+                caveats: [],
+              }
+            : { message: 'Drafted.', caveats: [] },
+        ),
       ),
       clock: asValue(clock.now),
     });

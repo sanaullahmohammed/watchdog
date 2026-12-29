@@ -505,3 +505,11 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
   summary: Nothing tells a person that `PATCH /api/v1/incidents/:id` and `updateIncident` replace the whole list of affected services. Someone who follows a suggested service by sending only that one removes all the others.
   evidence: Review Triage Log #5 of that spec. `replaceAffectedServices` in `src/modules/incident/database/incident.repository.ts` deletes what the list leaves out, and neither the route's description nor the SDL says so. Pre-existing; the suggestions of story 7.5 make the mistake more likely.
   target: Story 7.6, which changes the neighbouring `incident` operations: say it in Swagger and in the GraphQL schema, in words the owner approves. RESOLVED by story 7.6 (2026-12-28, owner approved): both describe `affectedServices` of the edit in the same words, which `src/modules/incident/post-drafted-update.integration.test.ts` checks.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-7-draft-a-postmortem.md`
+  summary: Drafting an incident update gets slow for a dismissed monitor draft with thousands of notes: 0.7 s with 2,000 and 4.7 s with 5,000. `publicTimelineEntry` looks through all entries of the incident for each one. `confirmedIncident` in `src/shared/db/public-page-sql.ts` (story 7.7) answers once for the whole incident, in 4 ms.
+  evidence: Design Notes of that spec, tried on 2026-12-29. `latestPublicEntries` in `src/modules/ai/database/incident-context.repository.ts`, from story 7.4.
+  target: Epic 8 (default).
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-7-draft-a-postmortem.md`
+  summary: One unit test can fail while the computer is busy: "takes a text four times as long under eight times as long" in `src/modules/ai/domain/clean-prompt-text.spec.ts` (story 7.3). It measures by the clock, so the time of other programs counts too.
+  evidence: It failed once on 2026-12-28 and twice on 2026-12-29, each time with four jobs at once (the last time 219.9 ms against 23.5 ms), and never alone. Tried on 2026-12-29 beside 66 busy programs, 40 rounds each: by the clock 1 failed and the worst was 11.9 times as long; by the process's own time (`process.cpuUsage()`) none failed and the worst was 6.3 times.
+  target: Epic 8 (default).

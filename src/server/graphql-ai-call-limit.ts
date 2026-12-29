@@ -8,7 +8,10 @@ import { createOnePerOperation } from '@/server/graphql-selection-limit';
  */
 
 /** Every mutation whose handler uses the AI call gate; the spec holds them to it. */
-export const AI_MUTATIONS: readonly string[] = ['draftIncidentUpdate'];
+export const AI_MUTATIONS: readonly string[] = [
+  'draftIncidentUpdate',
+  'draftPostmortem',
+];
 
 export function createOneAiCallPerOperation(
   mutations: readonly string[],

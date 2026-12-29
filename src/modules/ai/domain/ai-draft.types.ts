@@ -1,3 +1,4 @@
+import type { PostmortemContent } from '@/shared/domain/postmortem-content';
 import type {
   IncidentImpact,
   IncidentStatus,
@@ -23,6 +24,11 @@ export interface IncidentUpdateDraft {
   caveats: string[];
 }
 
+/** AI.md 3.1: what a postmortem draft holds. */
+export interface PostmortemDraft extends PostmortemContent {
+  caveats: string[];
+}
+
 /** A stored row that a prompt was written from. */
 export interface AiDraftSource {
   type: 'incident' | 'incident_update' | 'service' | 'monitor' | 'check_result';
@@ -31,9 +37,9 @@ export interface AiDraftSource {
 
 /** A draft before it is stored (DOMAIN, AiDraft). */
 export interface NewAiDraft {
-  kind: 'incident_update';
+  kind: 'incident_update' | 'postmortem';
   incidentId: string;
-  content: IncidentUpdateDraft;
+  content: IncidentUpdateDraft | PostmortemDraft;
   sources: AiDraftSource[];
   requestedByUserId: string;
   provider: 'azure-ai-foundry';

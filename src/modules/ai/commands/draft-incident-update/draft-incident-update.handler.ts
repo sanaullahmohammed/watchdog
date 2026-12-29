@@ -1,4 +1,3 @@
-import { env } from '@/config';
 import { aiActionCreator } from '@/modules/ai';
 import { MAX_OUTPUT_TOKENS } from '@/modules/ai/domain/ai-call-size';
 import type { IncidentUpdateDraft } from '@/modules/ai/domain/ai-draft.types';
@@ -15,8 +14,6 @@ import {
 import { buildIncidentUpdatePrompt } from './draft-incident-update.prompt';
 import { draftIncidentUpdateRequestDtoSchema } from './draft-incident-update.schema';
 
-const FOREIGN_KEY_VIOLATION = '23503';
-
 export type DraftIncidentUpdateCommandResult = Promise<{
   id: string;
   draft: IncidentUpdateDraft;
@@ -30,13 +27,10 @@ export const draftIncidentUpdateCommand = aiActionCreator<{
   note?: string;
 }>('incident_update.draft');
 
-const notFound = (incidentId: string) =>
-  new NotFoundException(`Incident ${incidentId} not found`);
-
 export default function makeDraftIncidentUpdate({
   incidentContextRepository,
-  aiDraftRepository,
   aiCallGateService,
+  aiDraftStoreService,
   commandBus,
   eventBus,
 }: Dependencies) {
@@ -56,7 +50,9 @@ export default function makeDraftIncidentUpdate({
         (tx) => incidentContextRepository.find(tx, incidentId),
         { isolation: 'repeatable read', readOnly: true },
       );
-      if (!context) throw notFound(incidentId);
+      if (!context) {
+        throw new NotFoundException(`Incident ${incidentId} not found`);
+      }
 
       const status = input.status ?? context.incident.status;
       const prompt = buildIncidentUpdatePrompt(context, {
@@ -87,31 +83,17 @@ export default function makeDraftIncidentUpdate({
         ],
       };
 
-      let id: string;
-      try {
-        id = await withTenantTransaction(orgId, (tx) =>
-          aiDraftRepository.insert(tx, {
-            kind: 'incident_update',
-            incidentId,
-            content: draft,
-            sources: prompt.sources,
-            requestedByUserId: userId,
-            provider: 'azure-ai-foundry',
-            // Set wherever there is a real provider to call.
-            deployment: env.ai.foundry?.deploymentName ?? 'unknown',
-            providerRequestId: answer.providerRequestId ?? null,
-            inputTokens: answer.usage?.inputTokens ?? null,
-            outputTokens: answer.usage?.outputTokens ?? null,
-          }),
-        );
-      } catch (error) {
-        // The organization, and the incident with it, can be deleted while
-        // the AI writes.
-        if ((error as { code?: string }).code === FOREIGN_KEY_VIOLATION) {
-          throw notFound(incidentId);
-        }
-        throw error;
-      }
+      const id = await aiDraftStoreService.store(
+        orgId,
+        {
+          kind: 'incident_update',
+          incidentId,
+          content: draft,
+          sources: prompt.sources,
+          requestedByUserId: userId,
+        },
+        answer,
+      );
 
       eventBus.emit(
         aiIncidentUpdateDraftedEvent({ draftId: id, orgId, incidentId }),

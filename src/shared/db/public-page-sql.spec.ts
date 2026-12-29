@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  confirmedIncident,
   publicTimelineEntry,
   RESERVED_ALIAS,
   visibleService,
@@ -24,7 +25,11 @@ const tx = {
 
 describe('the public rule fragments', () => {
   it('refuse the reserved inner alias as the caller s alias', () => {
-    for (const fragment of [visibleService, publicTimelineEntry]) {
+    for (const fragment of [
+      visibleService,
+      publicTimelineEntry,
+      confirmedIncident,
+    ]) {
       assert.throws(
         () => fragment(tx, RESERVED_ALIAS),
         new RegExp(`${RESERVED_ALIAS} is reserved`),

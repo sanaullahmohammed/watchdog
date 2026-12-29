@@ -209,16 +209,20 @@ export async function insertCheckResult(
     checkedAt: Date;
     status: 'success' | 'failure';
     latencyMs?: number | null;
+    errorCode?: string;
+    errorMessage?: string;
   },
 ) {
   await createCheckResultPartitions(result.checkedAt);
   await withTenantTransaction(orgId, async ({ sql: tx }) => {
     await tx`
       insert into check_results (
-        org_id, monitor_id, service_id, checked_at, status, latency_ms
+        org_id, monitor_id, service_id, checked_at, status, latency_ms,
+        error_code, error_message
       ) values (
         ${orgId}, ${result.monitorId}, ${result.serviceId}, ${result.checkedAt},
-        ${result.status}, ${result.latencyMs ?? null}
+        ${result.status}, ${result.latencyMs ?? null},
+        ${result.errorCode ?? null}, ${result.errorMessage ?? null}
       )
     `;
   });
