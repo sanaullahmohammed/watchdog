@@ -45,6 +45,20 @@ describe('the shape of a postmortem', () => {
     });
   }
 
+  for (const [field, withText] of TEXTS) {
+    it(`takes no NUL character and no half of a surrogate pair in ${field}`, () => {
+      for (const text of ['a\u0000b', 'a\ud800', '\udfffa']) {
+        assert.equal(takes(withText(text)), false, JSON.stringify(text));
+      }
+    });
+  }
+
+  it('takes no white space in a time', () => {
+    for (const at of ['2026-12-29\n10:00:00Z', '2026-12-29 10:00:00Z']) {
+      assert.equal(takes({ timeline: [{ ...LINE, at }] }), false, at);
+    }
+  });
+
   it('takes up to 50 timeline lines and 20 follow-ups, and none of either', () => {
     const lines = (length: number) => ({ timeline: Array(length).fill(LINE) });
     const followUps = (length: number) => ({

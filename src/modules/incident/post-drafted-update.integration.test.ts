@@ -12,6 +12,7 @@ import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import * as incidentEvents from '@/shared/events/incident.events';
 import { deleteAiCounts, insertAiDraft, switchAi } from '@/shared/testing/ai';
 import { testClock } from '@/shared/testing/clock';
+import { emailsOf } from '@/shared/testing/emails';
 import { capturingTypes } from '@/shared/testing/events';
 import {
   declareIncident,
@@ -31,7 +32,6 @@ import {
   signUpWithOrg,
   TEST_ORIGIN,
 } from '@/shared/testing/tenant';
-import { runNotificationPass } from '@/worker';
 
 /**
  * Story 7.6: posting an update and moving an incident with the AI draft their
@@ -224,35 +224,6 @@ const stored = async (orgId: string) => ({
   drafts: await rowsOf(orgId, 'ai_drafts'),
 });
 
-/** The worker's email pass for one organization, keeping what it would send. */
-async function emailsOf(orgId: string) {
-  const sender = app.diContainer.resolve('emailSender');
-  const real = sender.send;
-  const sent: Parameters<typeof real>[0][] = [];
-  sender.send = async (message) => {
-    sent.push(message);
-    return { outcome: 'accepted' };
-  };
-  try {
-    // Twice: a row may not be due yet when the clock steps back (AGENTS.md),
-    // and nothing may be owed a second time.
-    for (let pass = 0; pass < 2; pass++) {
-      await runNotificationPass(app, app.log, { orgIds: [orgId] });
-      await withTenantTransaction(
-        orgId,
-        ({ sql: tx }) => tx`
-          update notification_deliveries
-          set next_attempt_at = now() - interval '1 minute'
-          where status = 'pending'
-        `,
-      );
-    }
-  } finally {
-    sender.send = real;
-  }
-  return sent;
-}
-
 describe('an accepted draft', () => {
   for (const way of WAYS) {
     it(`is recorded with the entry of ${way.name}`, async () => {
@@ -288,7 +259,7 @@ describe('an accepted draft', () => {
       ]);
       assert.deepEqual(seen, ANNOUNCED[way.operation]);
       assert.deepEqual(await rowsOf(operator.orgId, 'ai_drafts'), drafts);
-      const emails = (await emailsOf(operator.orgId)).filter((email) =>
+      const emails = (await emailsOf(app, operator.orgId)).filter((email) =>
         email.text.includes(MESSAGE),
       );
       assert.equal(emails.length, 2);
@@ -673,7 +644,7 @@ describe('a refused draft', () => {
         const at = { ...(await newCase(operator)), way };
         const { incidentId = at.incidentId, input } = await refusal.arrange(at);
         // What arranging owes is sent first: a refusal may add no email.
-        await emailsOf(operator.orgId);
+        await emailsOf(app, operator.orgId);
         const before = await stored(operator.orgId);
 
         const { result, seen } = await capturingTypes(app, EVENTS, () =>
@@ -690,7 +661,7 @@ describe('a refused draft', () => {
             : message(at, { incidentId, input }),
         );
         assert.deepEqual(await stored(operator.orgId), before, way.name);
-        assert.deepEqual(await emailsOf(operator.orgId), [], way.name);
+        assert.deepEqual(await emailsOf(app, operator.orgId), [], way.name);
         assert.deepEqual(seen, [], way.name);
       }
     });
@@ -834,7 +805,7 @@ describe('two requests with one draft', () => {
         const { operator, incidentId, draftId } = await newCase();
         await insertConfirmedSubscriber(operator.orgId, '-1 day');
         await app.eventBus.drain();
-        await emailsOf(operator.orgId);
+        await emailsOf(app, operator.orgId);
         const before = await stored(operator.orgId);
         const holder = await holdTransaction(
           operator.orgId,
@@ -859,7 +830,7 @@ describe('two requests with one draft', () => {
           ...before,
           drafts: [],
         });
-        assert.deepEqual(await emailsOf(operator.orgId), []);
+        assert.deepEqual(await emailsOf(app, operator.orgId), []);
         assert.deepEqual(seen, []);
       },
     );
@@ -931,7 +902,7 @@ describe('a draft that was asked for', () => {
       `/api/v1/incidents/${incidentId}/updates`,
       operator.cookie,
     );
-    const [email, ...more] = (await emailsOf(operator.orgId))
+    const [email, ...more] = (await emailsOf(app, operator.orgId))
       .map((one) => one.text)
       .filter((text) => text.includes(MESSAGE));
     assert.deepEqual(more, []);

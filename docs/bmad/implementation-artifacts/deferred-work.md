@@ -513,3 +513,15 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
   summary: One unit test can fail while the computer is busy: "takes a text four times as long under eight times as long" in `src/modules/ai/domain/clean-prompt-text.spec.ts` (story 7.3). It measures by the clock, so the time of other programs counts too.
   evidence: It failed once on 2026-12-28 and twice on 2026-12-29, each time with four jobs at once (the last time 219.9 ms against 23.5 ms), and never alone. Tried on 2026-12-29 beside 66 busy programs, 40 rounds each: by the clock 1 failed and the worst was 11.9 times as long; by the process's own time (`process.cpuUsage()`) none failed and the worst was 6.3 times.
   target: Epic 8 (default).
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-8-save-and-read-a-postmortem.md`
+  summary: No operation shows an older version of a postmortem, and a save is not checked against the version it began with. When two members edit at once, the later save hides the other's changes, which stay stored.
+  evidence: DOMAIN (Postmortem) decided the versions, and the owner confirmed it for this case on 2026-12-29. An operation that lists the versions would show them.
+  target: Epic 8 (owner, 2026-12-29).
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-8-save-and-read-a-postmortem.md`
+  summary: GraphQL repeats the whole input in each of up to 50 errors about it, so 1 MB sent without a sign-in gets 52 MB back in 0.7 s. It concerns every operation that takes an input, and is older than story 7.8.
+  evidence: Tried on `createIncident` on 2026-12-29, with one text of 1 MB and 49 unknown fields or more. The errors reach `src/server/graphql-error-formatter.ts` as one error, whose `originalError.errors` holds the list. With each of those messages cut to 500 characters the answer was 0.03 MB, in 0.2 s.
+  target: A pull request of its own right after story 7.8 (owner, 2026-12-29).
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-8-save-and-read-a-postmortem.md`
+  summary: A corrected version of a postmortem names no AI draft, so a read of the newest version does not tell that an older one began as one.
+  evidence: A draft can be used once, so a corrected version leaves `aiDraftId` out, and reads answer null for it. The older version still names the draft. `acceptedAs` has to name that version, also when a newer one exists.
+  target: Story 7.9.

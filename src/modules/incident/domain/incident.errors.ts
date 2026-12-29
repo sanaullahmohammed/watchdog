@@ -1,3 +1,4 @@
+import type { AcceptedDraftKind } from '@/modules/incident/domain/incident.types';
 import {
   ArgumentInvalidException,
   ConflictException,
@@ -19,10 +20,15 @@ export class AiDraftNotFoundError extends NotFoundException {
   }
 }
 
+const USED_DRAFT: Record<AcceptedDraftKind, string> = {
+  incident_update:
+    "This AI draft was already used. Check the incident's timeline before you send it again.",
+  postmortem:
+    'This AI draft was already used for a saved postmortem. To save a corrected version, leave out aiDraftId.',
+};
+
 export class AiDraftUsedError extends ConflictException {
-  constructor() {
-    super(
-      "This AI draft was already used. Check the incident's timeline before you send it again.",
-    );
+  constructor(kind: AcceptedDraftKind) {
+    super(USED_DRAFT[kind]);
   }
 }

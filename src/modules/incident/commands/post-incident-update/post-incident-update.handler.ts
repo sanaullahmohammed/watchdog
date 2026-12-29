@@ -53,7 +53,7 @@ export default function makePostIncidentUpdate({
         }
         if (aiDraftId !== undefined) {
           const draft = await incidentRepository.findAiDraft(tx, aiDraftId);
-          assertDraftUsable(draft, aiDraftId, incident.id);
+          assertDraftUsable(draft, aiDraftId, incident.id, 'incident_update');
         }
 
         // The status is taken from the incident inside this transaction, not

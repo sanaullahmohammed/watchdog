@@ -76,7 +76,7 @@ export default function makeTransitionIncident({
           // the draft is used, not that the move is illegal.
           if (aiDraftId !== undefined) {
             const draft = await incidentRepository.findAiDraft(tx, aiDraftId);
-            assertDraftUsable(draft, aiDraftId, current.id);
+            assertDraftUsable(draft, aiDraftId, current.id, 'incident_update');
           }
 
           // Legality is decided by the state machine, not here, and it throws
