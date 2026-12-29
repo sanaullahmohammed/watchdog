@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { buildSchema, graphqlSync, parse, subscribe } from 'graphql';
 import pg from 'pg';
 import pino, { type LoggerOptions } from 'pino';
 import postgres from 'postgres';
@@ -637,5 +638,60 @@ describe('the error serializer (story 6.1)', () => {
     log.child({ reqId: 'r' }).error({ cause: postgresError() });
 
     assertNoSecret(logs.lines);
+  });
+});
+
+describe('a list of GraphQL errors logged bare', () => {
+  const schema = buildSchema(
+    'input I { a: Int } type Query { n: Int } type Subscription { s(i: I): Int }',
+  );
+
+  it("logs only how many there are of GraphQL's verdict on a subscribe", async () => {
+    const result = await subscribe({
+      schema,
+      document: parse('subscription ($i: I) { s(i: $i) }'),
+      variableValues: { i: { [EMAIL]: 1, a: EMAIL } },
+    });
+    assert.ok('errors' in result);
+    const { logs, log } = scrubbedLog();
+    log.error(result.errors);
+    log.error(result.errors, 'zz %s', 'zz');
+
+    assertNoSecret(logs.lines);
+    assert.deepEqual(
+      logs.entries().map(({ level, msg, errors }) => ({ level, msg, errors })),
+      [
+        { level: 50, msg: 'GraphQL refused a subscription', errors: 2 },
+        { level: 50, msg: 'zz zz', errors: 2 },
+      ],
+    );
+  });
+
+  it('leaves any other list as it is', () => {
+    const { logs, log } = scrubbedLog();
+    log.error([]);
+    log.error([new Error('zz')]);
+
+    assert.deepEqual(
+      logs.entries().map((entry) => entry.msg),
+      [undefined, undefined],
+    );
+  });
+
+  it('keeps a failure of ours that GraphQL words', () => {
+    const { errors } = graphqlSync({
+      schema,
+      source: '{ n }',
+      rootValue: { n: 'zz' },
+    });
+    const { logs, log } = scrubbedLog();
+    log.error(errors);
+
+    const [entry] = logs.entries();
+    assert.equal(entry?.msg, undefined);
+    assert.equal(
+      (entry?.['0'] as { message: string }).message,
+      'Int cannot represent non-integer value: "zz"',
+    );
   });
 });

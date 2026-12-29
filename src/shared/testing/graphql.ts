@@ -15,7 +15,8 @@ export type GraphqlResult<T = Record<string, unknown>> = {
 };
 
 export type GraphqlOptions = {
-  variables?: object;
+  variables?: object | null;
+  operationName?: string;
   cookie?: string;
   headers?: Record<string, string>;
 };
@@ -39,7 +40,11 @@ export function gqlResponse(
     method: 'POST',
     url: '/graphql',
     headers,
-    payload: { query, variables: options.variables },
+    payload: {
+      query,
+      variables: options.variables,
+      operationName: options.operationName,
+    },
   });
 }
 

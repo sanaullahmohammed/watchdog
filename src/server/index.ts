@@ -24,6 +24,7 @@ import { graphqlErrorFormatter } from '@/server/graphql-error-formatter';
 import { onePublicPagePerOperation } from '@/server/graphql-public-page-limit';
 import { graphqlQuerySizeRefusal } from '@/server/graphql-query-size';
 import { graphqlRequestRefusal } from '@/server/graphql-request-check';
+import { firstWrongVariable } from '@/server/graphql-variables-check';
 import getGQL from '@/server/plugins/gql';
 import organizationEventsResolver from '@/server/realtime/organization-events.resolver';
 import {
@@ -202,8 +203,13 @@ export default async function createServer(
     graphql: { parseOptions: { maxTokens: 1_000 } },
     // One page per operation: aliasing the field is how a single request asks
     // for a hundred page compositions (Epic 3 retrospective, R-5). And one AI
-    // call, which is paid and counted (ARCHITECTURE 5.7).
-    validationRules: [onePublicPagePerOperation, oneAiCallPerOperation],
+    // call, which is paid and counted (ARCHITECTURE 5.7). And at most one
+    // mistake in the variables, by a rule that must stay last.
+    validationRules: ({ variables, operationName }) => [
+      onePublicPagePerOperation,
+      oneAiCallPerOperation,
+      firstWrongVariable(variables, operationName),
+    ],
     // Subscriptions over WebSocket, for the admin dashboard (story 4.7,
     // ARCHITECTURE 5.5). `fullWsTransport` stays unset, so a query or a
     // mutation sent over the socket is refused: HTTP stays their only

@@ -1,4 +1,5 @@
 import type { FastifyServerOptions } from 'fastify';
+import { GraphQLError } from 'graphql';
 import type { Logger, LoggerOptions } from 'pino';
 
 /**
@@ -275,6 +276,11 @@ type LogMethodHook = NonNullable<
  * database error's own text has it replaced (see `guardMessage`). Any other
  * top-level error, array or plain object, which no serializer would reach, is
  * serialized here, so an error nested inside one is scrubbed too.
+ *
+ * mercurius logs a refused `subscribe` as the bare list of GraphQL's errors,
+ * which quote the caller, so only their number is logged. An error with a
+ * `path` came out of a resolver, so a list holding one is a failure of ours.
+ * (The one subscription takes no arguments: a refused one has a `path` too.)
  */
 export function scrubLogArguments(args: unknown[]): unknown[] {
   const [first, ...rest] = args;
@@ -286,6 +292,15 @@ export function scrubLogArguments(args: unknown[]): unknown[] {
       msg === undefined ? logMessageOf(first) : guardMessage(msg, [first]),
       ...params,
     ];
+  }
+
+  if (
+    Array.isArray(first) &&
+    first.length > 0 &&
+    first.every((error) => error instanceof GraphQLError && !error.path)
+  ) {
+    const [msg = 'GraphQL refused a subscription', ...params] = rest;
+    return [{ errors: first.length }, msg, ...params];
   }
 
   if (!isPlainObject(first)) return args;
