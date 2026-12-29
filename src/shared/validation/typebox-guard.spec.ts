@@ -5,6 +5,7 @@ import { ArgumentInvalidException } from '@/shared/exceptions';
 import {
   assertMatchesSchema,
   assertUuid,
+  strictValidatorCompiler,
 } from '@/shared/validation/typebox-guard';
 
 const schema = Type.Object({
@@ -167,5 +168,31 @@ describe('assertUuid', () => {
           error instanceof ArgumentInvalidException && /id/.test(error.message),
       );
     }
+  });
+});
+
+describe('strictValidatorCompiler', () => {
+  const closed = Type.Object(
+    { name: Type.String(), order: Type.Integer() },
+    { additionalProperties: false },
+  );
+  const validate = strictValidatorCompiler({ schema: closed });
+
+  it('stops at the first problem', () => {
+    assert.equal(validate({ name: 1, order: 'two', other: true }), false);
+    assert.equal(validate.errors?.length, 1);
+  });
+
+  it('changes nothing of a value', () => {
+    const value = { name: 'a', order: '1', other: true };
+    assert.equal(validate(value), false);
+    assert.deepEqual(value, { name: 'a', order: '1', other: true });
+  });
+
+  it('judges each schema it is handed by its own', () => {
+    const params = strictValidatorCompiler({
+      schema: Type.Object({ id: Type.String() }),
+    });
+    assert.equal(params({ id: 'a' }), true);
   });
 });

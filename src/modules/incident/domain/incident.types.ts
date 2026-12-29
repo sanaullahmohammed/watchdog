@@ -23,3 +23,6 @@ export type IncidentSource = (typeof INCIDENT_SOURCES)[number];
 
 /** `null` is DOMAIN's `[none]`: the incident does not exist yet. */
 export type IncidentStatusOrNew = IncidentStatus | null;
+
+/** The kinds of AI draft that a member can accept in this module. */
+export type AcceptedDraftKind = 'incident_update' | 'postmortem';

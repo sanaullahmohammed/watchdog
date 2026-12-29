@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-06-2026 12:00
-last_updated: 12-29-2026 11:59
+last_updated: 12-29-2026 19:50
 project: watchdog
 project_key: NOKEY
 tracking_system: file-system
@@ -120,8 +120,8 @@ development_status:
   7-4-draft-an-incident-update: done
   7-5-suggest-the-impact-and-the-affected-services: done
   7-6-post-a-drafted-update: done
-  7-7-draft-a-postmortem: review
-  7-8-save-and-read-a-postmortem: backlog
+  7-7-draft-a-postmortem: done
+  7-8-save-and-read-a-postmortem: review
   7-9-read-ai-drafts-again: backlog
   7-10-ask-about-uptime: backlog
   7-11-ask-about-incidents-and-maintenance: backlog

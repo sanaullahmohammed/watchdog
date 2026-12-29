@@ -41,6 +41,18 @@ export function validatorFor(schema: TSchema): ValidateFunction {
   return validate;
 }
 
+const firstProblemAjv = addFormats(new Ajv({ keywords: ['example'] }));
+
+/**
+ * The `validatorCompiler` of a route that refuses what it does not know. It
+ * changes nothing, as `validatorFor`, but stops at the first problem: the check
+ * runs before the sign-in, and listing every problem of a large body costs
+ * seconds and hundreds of megabytes. It compiles each schema it is handed, so
+ * the path's parameters are judged by their own.
+ */
+export const strictValidatorCompiler = ({ schema }: { schema: object }) =>
+  firstProblemAjv.compile(schema);
+
 /** Throws `ArgumentInvalidException` (400) unless `value` satisfies `schema`. */
 export function assertMatchesSchema(schema: TSchema, value: unknown): void {
   const validate = validatorFor(schema);

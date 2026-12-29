@@ -30,8 +30,16 @@ export const POSTMORTEM_WORDS = {
   priority: 'How important it is.',
 };
 
-/** Not blank, and at most 4,000 characters, which ajv counts in code points. */
-const TEXT = { pattern: '\\S', maxLength: 4_000 };
+/**
+ * Not blank, and at most 4,000 characters, which ajv counts in code points. No
+ * NUL character and no half of a surrogate pair, which `jsonb` cannot store. A
+ * pattern of its own, because one for both would need quadratic time.
+ */
+const TEXT = {
+  pattern: '\\S',
+  maxLength: 4_000,
+  allOf: [{ pattern: '^[^\\u0000\\ud800-\\udfff]*$' }],
+};
 
 export const postmortemTextShape = Type.String(TEXT);
 
@@ -48,6 +56,9 @@ export const postmortemContentShape = Type.Object(
           ),
           at: Type.String({
             format: 'date-time',
+            // ajv takes a line break after the date, and REST's serializer
+            // writes a date-time into the answer without escaping it.
+            pattern: '^\\S+$',
             description: POSTMORTEM_WORDS.at,
           }),
           description: Type.String({

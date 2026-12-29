@@ -252,7 +252,7 @@ export default function incidentRepository({
           throw new AiDraftNotFoundError(entry.aiDraftId);
         }
         if (key === 'incident_updates_ai_draft_uk') {
-          throw new AiDraftUsedError();
+          throw new AiDraftUsedError('incident_update');
         }
         throw error;
       }
@@ -263,6 +263,8 @@ export default function incidentRepository({
         select kind, incident_id as "incidentId",
                exists (
                  select 1 from incident_updates where ai_draft_id = ai_drafts.id
+               ) or exists (
+                 select 1 from postmortems where ai_draft_id = ai_drafts.id
                ) as used
         from ai_drafts
         where id = ${id}

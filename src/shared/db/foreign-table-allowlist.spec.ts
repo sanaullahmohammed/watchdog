@@ -32,7 +32,12 @@ const authTables = [
 /** Module -> the tables it owns. `better-auth` is not a module: its group. */
 const OWNED: Readonly<Record<string, readonly string[]>> = {
   ai: ['ai_drafts', 'ai_settings', 'ai_usage'],
-  incident: ['incidents', 'incident_updates', 'incident_service_impacts'],
+  incident: [
+    'incidents',
+    'incident_updates',
+    'incident_service_impacts',
+    'postmortems',
+  ],
   maintenance: ['maintenance', 'maintenance_services'],
   monitoring: [
     'monitors',
@@ -73,7 +78,8 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
     'monitors',
     'check_results',
   ],
-  // Posting reads the AI draft that the text began as (story 7.6).
+  // Posting and saving a postmortem read the AI draft that the text began as
+  // (stories 7.6 and 7.8).
   incident: ['ai_drafts'],
   maintenance: [],
   notification: [

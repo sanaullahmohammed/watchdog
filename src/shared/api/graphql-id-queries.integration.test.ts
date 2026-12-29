@@ -47,6 +47,10 @@ const registry: Record<string, Entry> = {
     query: `query ($id: ID!) { incidentTimeline(id: $id) { id } }`,
     arg: 'id',
   },
+  postmortem: {
+    query: `query ($id: ID!) { postmortem(id: $id) { id } }`,
+    arg: 'id',
+  },
   maintenanceWindow: {
     query: `query ($id: ID!) { maintenanceWindow(id: $id) { id } }`,
     arg: 'id',

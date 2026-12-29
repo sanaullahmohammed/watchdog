@@ -12,10 +12,18 @@ import { ExceptionBase } from '@/shared/exceptions';
 
 const fastifyErrorCodesMap = {
   FST_ERR_VALIDATION: (error: FastifyError) => ({
-    subErrors: (error.validation ?? []).map((validationError) => ({
-      path: validationError.instancePath,
-      message: validationError.message ?? '',
-    })),
+    subErrors: (error.validation ?? []).map((validationError) => {
+      // An unknown field is named in the params and not in the path. The name
+      // is the caller's own text, so it is cut.
+      const unknown = validationError.params.additionalProperty;
+      return {
+        path:
+          unknown === undefined
+            ? validationError.instancePath
+            : `${validationError.instancePath}/${String(unknown).slice(0, 100)}`,
+        message: validationError.message ?? '',
+      };
+    }),
     statusCode: 400,
     message: 'Validation error',
     error: 'Bad Request', // https://datatracker.ietf.org/doc/html/rfc7231#section-6.5.1

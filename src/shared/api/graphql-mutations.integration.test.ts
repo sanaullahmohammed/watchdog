@@ -18,6 +18,7 @@ import {
 } from '@/shared/testing/fixtures';
 import { type GraphqlResult, gql } from '@/shared/testing/graphql';
 import { FakeLlmProvider } from '@/shared/testing/llm';
+import { postmortemContent } from '@/shared/testing/postmortem';
 import { signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
 
 /**
@@ -413,6 +414,22 @@ const registry: Record<string, Entry> = {
     invalid: async () => ({ input: { incidentId: 'not-a-uuid' } }),
     field: 'incidentId',
     snapshot: count('ai_drafts'),
+  },
+  savePostmortem: {
+    query: `mutation ($id: ID!, $input: SavePostmortemPayload!) { savePostmortem(id: $id, input: $input) }`,
+    valid: async () => {
+      const id = await declareIncident(app, cookie);
+      await transitionIncident(app, cookie, id, 'resolved');
+      return { id, input: postmortemContent() };
+    },
+    returns: 'new-id',
+    table: 'postmortems',
+    invalid: async () => ({
+      id: await declareIncident(app, cookie),
+      input: postmortemContent({ summary: '  ' }),
+    }),
+    field: 'summary',
+    snapshot: count('postmortems'),
   },
 };
 
