@@ -58,13 +58,13 @@ const OWNED: Readonly<Record<string, readonly string[]>> = {
  * invisible to this scan: it walks `src/modules` only, and blanks every
  * interpolation. A module that interpolates `publicTimelineEntry` reads
  * `incident_updates` through it and must list that table here; one that
- * interpolates `visibleService` must list `services`.
+ * interpolates `visibleService` must list `services`, and one that
+ * interpolates `confirmedIncident` must list `incident_updates`.
  */
 const FOREIGN: Readonly<Record<string, readonly string[]>> = {
-  // What a draft of an incident update is written from (stories 7.4 and 7.5):
-  // the incident, its public timeline entries, its affected services and the
-  // organization's other live ones, and their monitors with the latest failed
-  // check of each.
+  // What a draft is written from (stories 7.4, 7.5 and 7.7): the incident, its
+  // timeline entries, the services it affects, for an update the organization's
+  // other live ones too, and their monitors with their failed checks.
   ai: [
     'incidents',
     'incident_updates',

@@ -4,6 +4,7 @@ import {
   SUGGESTION_CONFIDENCES,
   type SuggestionConfidence,
 } from '@/modules/ai/domain/ai-draft.types';
+import { storable } from '@/modules/ai/domain/draft-parts';
 import type { IncidentContext } from '@/modules/ai/domain/incident-context.types';
 import type { StructuredOutputSchema } from '@/modules/ai/domain/llm-provider.port';
 import {
@@ -48,13 +49,6 @@ const answerShape = Type.Object({
 });
 
 export type IncidentUpdateAnswer = Static<typeof answerShape>;
-
-/**
- * `jsonb` takes no NUL and no half of a surrogate pair, so either would turn a
- * paid answer into a 500.
- */
-const storable = (text: string) =>
-  text.replaceAll('\u0000', '').toWellFormed().trim();
 
 /**
  * The suggestions of this shape that give a reason. The others are dropped,

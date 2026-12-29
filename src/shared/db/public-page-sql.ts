@@ -7,8 +7,8 @@ import { ACTIVE_INCIDENT_STATUSES } from '@/shared/domain/status-inputs';
  * `publishable` in `src/shared/domain/public-page.ts`, decides from each
  * item's `AffectedService.visible` which incidents and windows are listed;
  * these fragments are how a query computes the inputs that rule trusts. The
- * public page and the notification pass read through them, as the Atom feed
- * (story 6.8) is to, so none keeps a copy (ARCHITECTURE 5.6).
+ * public page, the notification pass, the Atom feed and the drafts of the `ai`
+ * module read through them, so none keeps a copy (ARCHITECTURE 5.6).
  * `src/shared/domain/public-rule-copies.spec.ts` fails on an `is_public` in
  * module SQL outside the `service` module.
  *
@@ -18,7 +18,7 @@ import { ACTIVE_INCIDENT_STATUSES } from '@/shared/domain/status-inputs';
  */
 
 /**
- * The alias `publicTimelineEntry` gives its own read of `incident_updates`.
+ * The alias the fragments below give their own read of `incident_updates`.
  * A caller using it for the outer row would make the inner one shadow it, so
  * every fragment refuses it.
  */
@@ -70,5 +70,25 @@ export function publicTimelineEntry(
         and ${prior}.status in ${tx.sql(ACTIVE_INCIDENT_STATUSES)}
         and ${prior}.sequence <= ${entry}.sequence
     )
+  )`;
+}
+
+/**
+ * True when the `incidents` row under `alias` is more than a monitor's draft,
+ * dismissed or not: it has an entry at an active status, and so a public one.
+ * It asks once per incident, while `publicTimelineEntry` would look through
+ * all its entries for each of them.
+ */
+export function confirmedIncident(
+  tx: TenantTransaction,
+  alias: string,
+): PendingQuery<Row[]> {
+  const incident = aliasFor(tx, alias);
+  const entry = tx.sql(RESERVED_ALIAS);
+  return tx.sql`exists (
+    select 1 from incident_updates ${entry}
+    where ${entry}.incident_id = ${incident}.id
+      and ${entry}.org_id = ${incident}.org_id
+      and ${entry}.status in ${tx.sql(ACTIVE_INCIDENT_STATUSES)}
   )`;
 }

@@ -1,9 +1,14 @@
 import type {
   IncidentContext,
   MonitorContext,
+  PostmortemContext,
+  PostmortemIncident,
+  PostmortemMonitorContext,
+  PostmortemServiceContext,
   ServiceContext,
 } from '@/modules/ai/domain/incident-context.types';
 import {
+  confirmedIncident,
   publicTimelineEntry,
   visibleService,
 } from '@/shared/db/public-page-sql';
@@ -17,6 +22,9 @@ import type {
 
 /** The most timeline entries a prompt is written from (AI.md 3.1). */
 const LATEST_ENTRIES = 20;
+
+/** The most a postmortem is written from. Even the shortest do not all fit. */
+const POSTMORTEM_ENTRIES = 500;
 
 interface IncidentRow {
   id: string;
@@ -186,6 +194,65 @@ async function findServices(
   };
 }
 
+/**
+ * The services an incident affects, archived ones too, with the failed checks
+ * of each monitor from the incident's start to its end. A monitor opens an
+ * incident after its failures, so for that one they count from its last
+ * success before the start, or from its creation if none is stored.
+ */
+async function findPostmortemServices(
+  tx: TenantTransaction,
+  { id, startedAt, resolvedAt, originMonitorId }: PostmortemContext['incident'],
+): Promise<PostmortemServiceContext[]> {
+  const services = await tx.sql<Omit<PostmortemServiceContext, 'monitors'>[]>`
+    select s.id, s.name, i.impact
+    from incident_service_impacts i
+    join services s on s.id = i.service_id
+    where i.incident_id = ${id}
+  `;
+  const monitors = Map.groupBy(
+    await tx.sql<(PostmortemMonitorContext & { serviceId: string })[]>`
+      select w.id, w.service_id as "serviceId", w.counted_from as "countedFrom",
+        coalesce((
+          select json_agg(
+            json_build_object('errorCode', f.error_code, 'count', f.count)
+            order by f.count desc, f.error_code
+          )
+          from (
+            select c.error_code, count(*) as count
+            from check_results c
+            where c.org_id = w.org_id
+              and c.monitor_id = w.id
+              and c.status = 'failure'
+              and c.checked_at between w.counted_from and ${resolvedAt}
+            group by c.error_code
+          ) f
+        ), '[]'::json) as "failedChecks"
+      from (
+        select m.id, m.org_id, m.service_id, greatest(m.created_at,
+          case when m.id = ${originMonitorId} then (
+            select max(c.checked_at)
+            from check_results c
+            where c.org_id = m.org_id
+              and c.monitor_id = m.id
+              and c.status = 'success'
+              and c.checked_at < ${startedAt}
+          ) else ${startedAt} end
+        ) as counted_from
+        from incident_service_impacts i
+        join monitors m on m.service_id = i.service_id
+        where i.incident_id = ${id}
+          and m.created_at <= ${resolvedAt}
+      ) w
+    `,
+    ({ serviceId }) => serviceId,
+  );
+  return services.map((service) => ({
+    ...service,
+    monitors: monitors.get(service.id) ?? [],
+  }));
+}
+
 export default function incidentContextRepository() {
   return {
     /** Several reads: the caller's transaction makes them one snapshot. */
@@ -199,6 +266,48 @@ export default function incidentContextRepository() {
         incident,
         entries: await latestPublicEntries(tx, incidentId),
         ...(await findServices(tx, incidentId)),
+      };
+    },
+
+    async findPostmortemIncident(
+      tx: TenantTransaction,
+      incidentId: string,
+    ): Promise<PostmortemIncident | undefined> {
+      const [row] = await tx.sql<PostmortemIncident[]>`
+        select i.id, i.title, i.impact, i.started_at as "startedAt",
+          i.resolved_at as "resolvedAt",
+          i.origin_monitor_id as "originMonitorId",
+          ${confirmedIncident(tx, 'i')} as confirmed
+        from incidents i
+        where i.id = ${incidentId}
+      `;
+      return row;
+    },
+
+    /** The rest, in the same snapshot, once the incident has ended. */
+    async findPostmortem(
+      tx: TenantTransaction,
+      incident: PostmortemContext['incident'],
+    ): Promise<PostmortemContext> {
+      const entries = await tx.sql<
+        (PostmortemContext['entries'][number] & { total: number })[]
+      >`
+        select id, status, message, created_at as at,
+          count(*) over ()::int as total
+        from incident_updates
+        where incident_id = ${incident.id}
+        order by sequence desc
+        limit ${POSTMORTEM_ENTRIES}
+      `;
+      const [kept] = await tx.sql<{ day: string | null }[]>`
+        select public.check_results_retained_from()::text as day
+      `;
+      return {
+        incident,
+        entries: entries.reverse(),
+        entryCount: entries[0]?.total ?? 0,
+        affectedServices: await findPostmortemServices(tx, incident),
+        checksKeptFrom: kept.day,
       };
     },
   };

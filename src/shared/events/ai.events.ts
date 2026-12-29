@@ -9,3 +9,10 @@ export const aiIncidentUpdateDraftedEvent = aiEventCreator<{
   orgId: string;
   incidentId: string;
 }>('incident_update_drafted');
+
+/** Ids only: the drafted text never travels in an event. */
+export const aiPostmortemDraftedEvent = aiEventCreator<{
+  draftId: string;
+  orgId: string;
+  incidentId: string;
+}>('postmortem_drafted');
