@@ -21,6 +21,13 @@ const refusal = (query: string) =>
 
 const fields = (n: number) => '__typename '.repeat(n);
 
+const TOO_MANY_LINES = 'query may have at most 1000 lines';
+const TOO_LONG_ALIASES =
+  'query may use at most 1000 characters for aliases, counting a fragment each time it is used';
+
+/** An alias of `n` characters on a field. */
+const aliased = (n: number) => `${'a'.repeat(n)}: __typename`;
+
 /** The page and `inner` fields under it: `inner + 1` selections. */
 const page = (inner: number) => `publicStatusPage { ${fields(inner)} }`;
 
@@ -121,6 +128,58 @@ describe('How much a query may ask for', () => {
         '{ a } fragment A on Query { ...B } fragment B on Query { ...A }',
       ),
       TOO_MANY,
+    );
+  });
+
+  it('allows 1,000 lines and refuses 1,001', () => {
+    for (const end of ['\n', '\r\n']) {
+      assert.equal(refusal(`{${end.repeat(999)}a }`), null);
+      assert.equal(refusal(`{${end.repeat(1000)}a }`), TOO_MANY_LINES);
+    }
+  });
+
+  it('counts the lines of comments, of a text, and after the last line break', () => {
+    const comments = (n: number) => `${'# c\n'.repeat(n - 1)}{ a }`;
+    const text = (n: number) => `{ a(b: """${'\n'.repeat(n - 1)}""") }`;
+    for (const query of [comments, text]) {
+      assert.equal(refusal(query(1000)), null);
+      assert.equal(refusal(query(1001)), TOO_MANY_LINES);
+    }
+    assert.equal(refusal(`${comments(1000)}\n`), TOO_MANY_LINES);
+  });
+
+  it('looks at the lines before the fields', () => {
+    assert.equal(
+      refusal(`{${'\n'.repeat(1000)}${page(60)} ${fields(301)}}`),
+      TOO_MANY_LINES,
+    );
+  });
+
+  it('allows 1,000 characters of aliases together and refuses 1,001', () => {
+    const two = (b: number) => `{ ${aliased(500)} ${aliased(b)} }`;
+    assert.equal(refusal(two(500)), null);
+    assert.equal(refusal(two(501)), TOO_LONG_ALIASES);
+  });
+
+  it('counts an alias under a field, and in an inline fragment', () => {
+    const under = (n: number) =>
+      `{ ${'a'.repeat(500)}: a { ... on T { ${aliased(n)} } } }`;
+    assert.equal(refusal(under(500)), null);
+    assert.equal(refusal(under(501)), TOO_LONG_ALIASES);
+  });
+
+  it("counts a fragment's aliases each time it is used", () => {
+    const twice = (n: number) =>
+      `{ a { ...F ...F } } fragment F on T { ${aliased(n)} }`;
+    assert.equal(refusal(twice(500)), null);
+    assert.equal(refusal(twice(501)), TOO_LONG_ALIASES);
+  });
+
+  it('looks at the aliases after the fields', () => {
+    assert.equal(refusal(`{ ${aliased(1001)} ${fields(300)} }`), TOO_MANY);
+    assert.equal(
+      refusal(`{ ${aliased(1001)} ${page(60)} }`),
+      TOO_MANY_FOR_PAGE,
     );
   });
 

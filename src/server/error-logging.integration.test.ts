@@ -5,7 +5,12 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import { env } from '@/config';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
-import { captureLogs, type LogEntry } from '@/shared/testing/logs';
+import {
+  captureLogs,
+  type LogEntry,
+  logsOf,
+  ROUTINE,
+} from '@/shared/testing/logs';
 import { signUpWithOrg } from '@/shared/testing/tenant';
 
 /**
@@ -24,31 +29,6 @@ const logs = captureLogs();
 /** An address no other line in any suite holds, as a subscriber's would be. */
 const address = `subscriber-${tag}@example.test`;
 
-/** Fastify's own two lines for every request, which say nothing of failure. */
-const ROUTINE = new Set(['incoming request', 'request completed']);
-
-/**
- * Sends one request under its own id and returns every other line logged for
- * it: by the request logger, which binds `reqId`, or naming it as
- * `correlationId`. Matching on either is what lets a stray second line, such
- * as mercurius's default formatter logging on its own, show up here.
- */
-async function logsOf(request: InjectOptions) {
-  const id = randomUUID();
-  const response = await app.inject({
-    ...request,
-    headers: { ...request.headers, 'request-id': id },
-  });
-  const lines = logs.lines.filter((line) => {
-    const entry = JSON.parse(line) as LogEntry;
-    return entry.reqId === id || entry.correlationId === id;
-  });
-  const entries = lines
-    .map((line) => JSON.parse(line) as LogEntry)
-    .filter((entry) => !ROUTINE.has(entry.msg));
-  return { response, entries, lines };
-}
-
 /**
  * Runs `query` in place of the public page's service read, so the request
  * fails with whatever real database error it raises.
@@ -62,7 +42,7 @@ async function failingPublicPage(
   const listPublicServices = repository.listPublicServices;
   repository.listPublicServices = query;
   try {
-    return await logsOf({ method: 'GET', url: `/status/${tag}` });
+    return await logsOf(app, logs, { method: 'GET', url: `/status/${tag}` });
   } finally {
     repository.listPublicServices = listPublicServices;
   }
@@ -134,7 +114,7 @@ describe('Failures logged by who caused them (retrospective AV-9, R-7)', () => {
     // The retrospective's reproduction: three misses once wrote three
     // level-50 lines with stack traces.
     for (const slug of ['nobody', 'nobody-else', 'n'.repeat(150)]) {
-      const { response, entries } = await logsOf({
+      const { response, entries } = await logsOf(app, logs, {
         method: 'GET',
         url: `/status/${slug}`,
       });
@@ -145,6 +125,8 @@ describe('Failures logged by who caused them (retrospective AV-9, R-7)', () => {
     }
 
     const { entries } = await logsOf(
+      app,
+      logs,
       graphql('{ publicStatusPage(orgSlug: "nobody") { overallStatus } }'),
     );
     // Exactly one line: mercurius's own formatter no longer adds its own.
@@ -154,13 +136,16 @@ describe('Failures logged by who caused them (retrospective AV-9, R-7)', () => {
   });
 
   it('logs a refused credential at warn, over both surfaces', async () => {
-    const rest = await logsOf({ method: 'GET', url: '/api/v1/services' });
+    const rest = await logsOf(app, logs, {
+      method: 'GET',
+      url: '/api/v1/services',
+    });
     assert.equal(rest.response.statusCode, 401);
     assert.deepEqual(summary(rest.entries), [
       { level: 40, msg: 'Authentication required', stack: false },
     ]);
 
-    const graph = await logsOf(graphql('{ services { id } }'));
+    const graph = await logsOf(app, logs, graphql('{ services { id } }'));
     assert.deepEqual(summary(graph.entries), [
       { level: 40, msg: 'Authentication required', stack: false },
     ]);
@@ -170,7 +155,7 @@ describe('Failures logged by who caused them (retrospective AV-9, R-7)', () => {
     // Fastify refuses this before any handler runs. It was a 500, logged at
     // error, on every POST route, for anyone. Its parse error can quote the
     // body, so story 6.1 logs the refusal's code instead of its message.
-    const { response, entries, lines } = await logsOf({
+    const { response, entries, lines } = await logsOf(app, logs, {
       method: 'POST',
       url: '/api/v1/services',
       headers: { 'content-type': 'application/json' },
@@ -193,7 +178,7 @@ describe('Failures logged by who caused them (retrospective AV-9, R-7)', () => {
   });
 
   it("logs GraphQL's own verdict on a query at info, once", async () => {
-    const { response, entries } = await logsOf(graphql('{ nope }'));
+    const { response, entries } = await logsOf(app, logs, graphql('{ nope }'));
 
     assert.equal(response.statusCode, 400);
     assert.deepEqual(summary(entries), [
@@ -211,7 +196,7 @@ describe('Failures logged by who caused them (retrospective AV-9, R-7)', () => {
     };
 
     try {
-      const { response, entries } = await logsOf({
+      const { response, entries } = await logsOf(app, logs, {
         method: 'GET',
         url: `/status/${tag}`,
       });

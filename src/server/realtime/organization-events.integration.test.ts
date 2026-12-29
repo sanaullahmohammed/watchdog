@@ -21,6 +21,7 @@ import {
   upgradeStatus,
   type WsMessage,
 } from '@/shared/testing/graphql';
+import { ROUTINE } from '@/shared/testing/logs';
 import { subscribeForOrg } from '@/shared/testing/notifications';
 import {
   captureCookie,
@@ -493,6 +494,125 @@ describe('Subscription.organizationEvents (story 4.7)', () => {
     assert.equal(entry.level, 50);
     assert.equal((entry.err as { message?: string }).message, INTERNAL);
   });
+
+  /** The lines logged since `from`, but for those every request writes. */
+  const refusalLines = (from: number) =>
+    logged()
+      .slice(from)
+      .filter((line) => !ROUTINE.has(line.msg as string));
+
+  it('answers a subscribe with wrong variables as before, and logs one line with their number', async () => {
+    const client = await open();
+    const long = 'Q'.repeat(3000);
+    const unknown = Array.from({ length: 60 }, (_, n) => [`q${n}`, 1]);
+    const input = {
+      title: long,
+      impact: 'minor',
+      ...Object.fromEntries(unknown),
+    };
+    const from = logLines.length;
+    try {
+      client.send({
+        id: '1',
+        type: 'subscribe',
+        payload: {
+          query:
+            'subscription ($input: CreateIncidentPayload!) { organizationEvents { eventName } }',
+          variables: { input },
+        },
+      });
+      const message = await client.next();
+
+      const fields = unknown.map(([name]) => `${name}: 1`).join(', ');
+      assert.deepEqual(message, {
+        id: '1',
+        type: 'error',
+        payload: [
+          {
+            message: `Variable "$input" got invalid value { title: "${long}", impact: "minor", ${fields} }; Field "q0" is not defined by type "CreateIncidentPayload".`,
+            locations: [{ line: 1, column: 15 }],
+          },
+        ],
+      });
+      // 50 mistakes, and the entry that says there were more.
+      assert.deepEqual(
+        refusalLines(from).map(({ level, msg, errors }) => ({
+          level,
+          msg,
+          errors,
+        })),
+        [{ level: 50, msg: 'GraphQL refused a subscription', errors: 51 }],
+      );
+      for (const line of logLines.slice(from)) {
+        assert.ok(!line.includes('QQQ'), line);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  // No `subscribe` is validated, so GraphQL refuses these for each event.
+  const wrongDirectives = [
+    {
+      gets: 'a null',
+      query:
+        'subscription ($v: Boolean = true) { organizationEvents { eventName @include(if: $v) } }',
+      variables: { v: null },
+      message: 'Argument "if" of non-null type "Boolean!" must not be null.',
+      column: 81,
+    },
+    {
+      gets: 'a long text',
+      query: `subscription { organizationEvents { eventName @include(if: "${'Q'.repeat(3000)}") } }`,
+      variables: {},
+      message: `Argument "if" has invalid value "${'Q'.repeat(217)} [...] ${'Q'.repeat(248)}".`,
+      column: 60,
+    },
+  ];
+  for (const { gets, query, variables, message, column } of wrongDirectives) {
+    it(`answers an event whose directive gets ${gets} with the mistake, and logs it at info`, async () => {
+      const hub = countAdminSubscriptions();
+      const client = await open({ cookie: operator.cookie });
+      try {
+        client.send({
+          id: '1',
+          type: 'subscribe',
+          payload: { query, variables },
+        });
+        await eventually(
+          () => hub.live === 1,
+          'the subscription joins the hub',
+        );
+        const from = logLines.length;
+        await settle(operator.orgId);
+
+        assert.deepEqual(await client.next(), {
+          id: '1',
+          type: 'next',
+          payload: {
+            data: null,
+            errors: [
+              {
+                message,
+                locations: [{ line: 1, column }],
+                path: ['organizationEvents'],
+              },
+            ],
+          },
+        });
+        assert.deepEqual(
+          refusalLines(from).map(({ level, msg }) => ({ level, msg })),
+          [{ level: 30, msg: 'Graphql validation error' }],
+        );
+        for (const line of logLines.slice(from)) {
+          assert.ok(!line.includes('QQQ'), line);
+        }
+      } finally {
+        hub.restore();
+        await client.close();
+      }
+    });
+  }
 
   it('closes a socket with no accepted subscription by its deadline with 4408, and only that', async () => {
     // Both rows share the one wait: a socket that never initialises, one that

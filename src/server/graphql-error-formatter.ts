@@ -1,4 +1,4 @@
-import { type ExecutionResult, GraphQLError } from 'graphql';
+import { type ExecutionResult, GraphQLError, isValueNode } from 'graphql';
 import mercurius, { ErrorWithProps, type MercuriusContext } from 'mercurius';
 import { isRequestRefusal, logFailure } from '@/server/error-logging';
 import { getRequestId } from '@/shared/app/app-request-context';
@@ -6,6 +6,12 @@ import {
   ExceptionBase,
   InternalServerErrorException,
 } from '@/shared/exceptions';
+
+/** A longer part of a message keeps half of this from each of its ends. */
+const MAX_PART = 500;
+
+/** The fixed text in the log, the one mercurius gives its own wrapper. */
+const REFUSED = new Error('Graphql validation error');
 
 /**
  * What a GraphQL caller is told when something fails, on the terms the REST
@@ -33,6 +39,9 @@ import {
  * as REST does. Before this, resolver errors
  * reached callers verbatim (Epic 3 retrospective, R-6).
  *
+ * GraphQL's own messages quote the caller, so a long one is cut in the middle
+ * and the log gets a fixed text in their place (ARCHITECTURE 5.4.1).
+ *
  * Not a Fastify plugin, so it lives outside `src/server/plugins`, which
  * autoload evaluates at boot.
  */
@@ -45,17 +54,28 @@ export function graphqlErrorFormatter(
 
   const errors = execution.errors.map((error) => {
     const original = error.originalError;
+    if (!original || isRefusedArgument(error)) {
+      logFailure(log, REFUSED, 400, correlationId);
+      return shortened(error);
+    }
+    const validation = isValidation(original);
+    if (validation) {
+      // Each is replaced in the list mercurius answers from, so that the old
+      // one can be freed.
+      const { errors: members } = original as Error & { errors: unknown[] };
+      for (const [n, member] of members.entries()) {
+        if (member instanceof GraphQLError) members[n] = shortened(member);
+      }
+    }
     if (
-      !original ||
       original instanceof ExceptionBase ||
       original instanceof ErrorWithProps ||
-      isValidation(original) ||
+      validation ||
       // No `path` means no resolver threw it: what a resolver throws always
-      // has one, whatever code or status it copies. Some of GraphQL's own,
-      // such as an unknown `operationName`, have none either.
+      // has one, whatever code or status it copies.
       (!error.path && isRequestRefusal(original))
     ) {
-      logFailure(log, original ?? error, statusOf(original), correlationId);
+      logFailure(log, original, statusOf(original), correlationId);
       return error;
     }
 
@@ -81,13 +101,54 @@ export function graphqlErrorFormatter(
 }
 
 /**
- * The status a passed-through error stands for, for logging. An error with no
- * original is GraphQL's own verdict on the query, a caller's mistake. The
- * resolvers' `UNAUTHENTICATED` refusal stands for a 401, though GraphQL
- * answers it with a 200, and any other `ErrorWithProps` counts by the status
- * it carries once that status blames the caller.
+ * GraphQL refusing an argument while it runs, because a variable is null. Only
+ * an event on the socket gets this far, because no `subscribe` is validated.
+ * What it refuses is a value of the query; a failure of ours that GraphQL
+ * words names a field, or nothing.
  */
-function statusOf(original: Error | undefined): number {
+function isRefusedArgument({ originalError }: GraphQLError): boolean {
+  return (
+    originalError instanceof GraphQLError &&
+    originalError.nodes?.some(isValueNode) === true
+  );
+}
+
+/**
+ * `error`, or a new one in its place if its message is long. A message has up
+ * to two parts, where the value is wrong and why, and each keeps its own two
+ * ends. A new error, because the stack of the old one holds the whole text. It
+ * takes the places over as they are: from the nodes, GraphQL would count the
+ * lines again for each.
+ */
+function shortened(error: GraphQLError): GraphQLError {
+  const reason = error.originalError?.message ?? '';
+  const message =
+    cut(error.message.slice(0, error.message.length - reason.length)) +
+    cut(reason);
+  if (message === error.message) return error;
+  return Object.assign(new GraphQLError(message, { path: error.path }), {
+    locations: error.locations,
+  });
+}
+
+/**
+ * The ends are copied, because a slice keeps the whole text it was cut from.
+ * The copy also replaces half of a surrogate pair, which strict JSON readers
+ * refuse.
+ */
+function cut(part: string): string {
+  if (part.length <= MAX_PART) return part;
+  const copy = (end: string) => Buffer.from(end).toString();
+  return `${copy(part.slice(0, MAX_PART / 2))} [...] ${copy(part.slice(-MAX_PART / 2))}`;
+}
+
+/**
+ * The status a passed-through error stands for, for logging. The resolvers'
+ * `UNAUTHENTICATED` refusal stands for a 401, though GraphQL answers it with a
+ * 200, and any other `ErrorWithProps` counts by the status it carries once
+ * that status blames the caller.
+ */
+function statusOf(original: Error): number {
   if (original instanceof ExceptionBase) {
     return original.statusCode;
   }
@@ -100,7 +161,7 @@ function statusOf(original: Error | undefined): number {
     const status = original.statusCode ?? 200;
     return status >= 400 ? status : 400;
   }
-  const { statusCode } = (original ?? {}) as { statusCode?: unknown };
+  const { statusCode } = original as { statusCode?: unknown };
   return typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500
     ? statusCode
     : 400;

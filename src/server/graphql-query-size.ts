@@ -19,6 +19,10 @@ import {
  * The public page has its own, lower limit: each field of it is resolved for
  * every service and incident on the page, and anyone may ask.
  *
+ * GraphQL repeats an alias for every item of a list, so the aliases together
+ * are bounded too. And it counts the lines from the start for every place that
+ * a mistake names, so very many lines hold the process.
+ *
  * Every definition is counted on its own, an unused fragment too, since
  * validation visits those as well. However often a fragment is used, its count
  * is taken once and reused, or the count itself would take as long as what it
@@ -30,9 +34,13 @@ import {
 
 const MAX_FIELDS = 300;
 const MAX_PAGE_FIELDS = 60;
+const MAX_LINES = 1_000;
+const MAX_ALIAS_LETTERS = 1_000;
 
 type Size = {
   count: number;
+  /** The characters of all the aliases. */
+  letters: number;
   /** Whether the page is selected here, directly or through fragments. */
   page: boolean;
 };
@@ -40,6 +48,12 @@ type Size = {
 export function graphqlQuerySizeRefusal(
   document: DocumentNode,
 ): ExceptionBase | null {
+  // The parser has counted them: the last token stands on the last line.
+  if ((document.loc?.endToken.line ?? 0) > MAX_LINES) {
+    return new ArgumentInvalidException(
+      `query may have at most ${MAX_LINES} lines`,
+    );
+  }
   const fragments = new Map<string, SelectionSetNode>();
   for (const definition of document.definitions) {
     if (definition.kind === Kind.FRAGMENT_DEFINITION) {
@@ -52,9 +66,13 @@ export function graphqlQuerySizeRefusal(
     const found = known.get(name);
     if (found) return found;
     const selectionSet = fragments.get(name);
-    if (!selectionSet) return { count: 0, page: false };
+    if (!selectionSet) return { count: 0, letters: 0, page: false };
     // What a use inside its own count finds: it never ends.
-    known.set(name, { count: Number.POSITIVE_INFINITY, page: false });
+    known.set(name, {
+      count: Number.POSITIVE_INFINITY,
+      letters: 0,
+      page: false,
+    });
     const own = size(selectionSet);
     known.set(name, own);
     return own;
@@ -62,14 +80,18 @@ export function graphqlQuerySizeRefusal(
 
   function size(selectionSet: SelectionSetNode): Size {
     let count = 0;
+    let letters = 0;
     let page = false;
     for (const selection of selectionSet.selections) {
       count += 1;
       if (selection.kind === Kind.FIELD) {
         if (selection.name.value === PUBLIC_PAGE) page = true;
+        letters += selection.alias?.value.length ?? 0;
         if (selection.selectionSet) {
           // A field of that name further down belongs to another type.
-          count += size(selection.selectionSet).count;
+          const under = size(selection.selectionSet);
+          count += under.count;
+          letters += under.letters;
         }
         continue;
       }
@@ -78,14 +100,16 @@ export function graphqlQuerySizeRefusal(
           ? size(selection.selectionSet)
           : fragmentSize(selection.name.value);
       count += inner.count;
+      letters += inner.letters;
       page ||= inner.page;
     }
-    return { count, page };
+    return { count, letters, page };
   }
 
   // The page's limit is looked for first, so that a query for the page is told
   // its own limit even when a fragment of it is over the other one.
   let tooLarge = false;
+  let tooLong = false;
   for (const definition of document.definitions) {
     if (
       definition.kind !== Kind.OPERATION_DEFINITION &&
@@ -93,7 +117,7 @@ export function graphqlQuerySizeRefusal(
     ) {
       continue;
     }
-    const { count, page } = size(definition.selectionSet);
+    const { count, letters, page } = size(definition.selectionSet);
     if (
       definition.kind === Kind.OPERATION_DEFINITION &&
       page &&
@@ -104,10 +128,16 @@ export function graphqlQuerySizeRefusal(
       );
     }
     tooLarge ||= count > MAX_FIELDS;
+    tooLong ||= letters > MAX_ALIAS_LETTERS;
   }
-  return tooLarge
+  if (tooLarge) {
+    return new ArgumentInvalidException(
+      `query may select at most ${MAX_FIELDS} fields, counting a fragment each time it is used`,
+    );
+  }
+  return tooLong
     ? new ArgumentInvalidException(
-        `query may select at most ${MAX_FIELDS} fields, counting a fragment each time it is used`,
+        `query may use at most ${MAX_ALIAS_LETTERS} characters for aliases, counting a fragment each time it is used`,
       )
     : null;
 }
