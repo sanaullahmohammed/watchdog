@@ -128,7 +128,8 @@ export type DraftedContent = (
 ) & {
   content: IncidentUpdateDraft | PostmortemDraft | WeeklyDigest;
   sources: AiDraftSource[];
-  requestedByUserId: string;
+  /** Null for a digest that the worker wrote by itself. */
+  requestedByUserId: string | null;
 };
 
 /** A draft before it is stored (DOMAIN, AiDraft). */

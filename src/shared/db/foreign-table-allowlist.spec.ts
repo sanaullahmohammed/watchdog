@@ -31,7 +31,7 @@ const authTables = [
 
 /** Module -> the tables it owns. `better-auth` is not a module: its group. */
 const OWNED: Readonly<Record<string, readonly string[]>> = {
-  ai: ['ai_drafts', 'ai_settings', 'ai_usage'],
+  ai: ['ai_digest_progress', 'ai_drafts', 'ai_settings', 'ai_usage'],
   incident: [
     'incidents',
     'incident_updates',

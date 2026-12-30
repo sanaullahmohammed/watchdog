@@ -12,7 +12,7 @@ import {
   resolveEmailSettings,
 } from './notification-env';
 import { realtimeEnvProperties } from './realtime-env';
-import { assertWorkerIntervals } from './worker-intervals';
+import { assertAiPassRoom, assertWorkerIntervals } from './worker-intervals';
 
 enum NodeEnv {
   development = 'development',
@@ -128,6 +128,7 @@ const { email, publicBaseUrl } = resolveEmailSettings(env);
 
 // A half-set or unusable AI endpoint and key fail boot, naming the variables.
 const ai = resolveAiSettings(env);
+if (ai.foundry) assertAiPassRoom(env);
 
 // The repository's own secrets are refused once an address is not this machine.
 assertNoExampleSecrets(env);
@@ -205,6 +206,7 @@ export default {
     maintenanceIntervalMs: env.WORKER_MAINTENANCE_INTERVAL_MS,
     monitorIntervalMs: env.WORKER_MONITOR_INTERVAL_MS,
     notificationIntervalMs: env.NOTIFICATION_PASS_INTERVAL_MS,
+    aiIntervalMs: env.AI_PASS_INTERVAL_MS,
     passOverdueMs: env.WORKER_PASS_OVERDUE_MS,
   },
 };

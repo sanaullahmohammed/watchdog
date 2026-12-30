@@ -16,7 +16,7 @@ export const AI_DRAFT_WORDS = {
   weekStart:
     'The Monday on which the week of a weekly digest begins, in UTC. Null for the other kinds.',
   requestedByUserId:
-    'Who asked for the draft. Null once their account is deleted.',
+    'Who asked for the draft. Null for a weekly digest that WatchDog wrote by itself, and once their account is deleted.',
   createdAt: 'When the draft was written.',
   acceptedAs:
     'What became of the draft. Null if nobody has accepted it, and always null for a weekly digest, which is only read. The person who approved it may have changed the text.',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { WeekHistory } from '@/modules/ai/domain/week-history';
-import { buildWeeklyDigestPrompt } from './draft-weekly-digest.prompt';
+import { buildWeeklyDigestPrompt } from './weekly-digest-prompt';
 
 /**
  * Story 7.12: what is said of the rows that do not fit into a request for a

@@ -125,8 +125,8 @@ development_status:
   7-9-read-ai-drafts-again: done
   7-10-ask-about-uptime: done
   7-11-ask-about-incidents-and-maintenance: done
-  7-12-draft-a-weekly-digest-on-request: review
-  7-13-write-the-weekly-digest-on-mondays: backlog
+  7-12-draft-a-weekly-digest-on-request: done
+  7-13-write-the-weekly-digest-on-mondays: review
   7-14-delete-old-drafts-and-counts: backlog
   epic-7-retrospective: optional
 

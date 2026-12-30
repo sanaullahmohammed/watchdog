@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import {
-  finishedDigest,
-  weeklyDigestAnswer,
-} from './draft-weekly-digest.answer';
+import { finishedDigest, weeklyDigestAnswer } from './weekly-digest-answer';
 
 /** Story 7.12: which of the AI's answers are used, and what is kept of one. */
 

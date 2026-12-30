@@ -26,6 +26,9 @@ export class AiUnavailableError extends ServiceUnavailableException {
   }
 }
 
+/** The provider's content filter refused the prompt or the answer. A caller is told no more. */
+export class AiContentFilteredError extends AiUnavailableError {}
+
 export class AiNotSwitchedOnError extends ConflictException {
   constructor() {
     super('AI assistance is not switched on for this organization.');
@@ -78,6 +81,8 @@ export class WeekUptimeDeletedError extends ConflictException {
 /** Whose limit, as a caller reads it. */
 const LIMIT_OF = {
   person: 'Your',
+  // Read by nobody: the worker has no caller.
+  worker: "The worker's",
   organization: "This organization's",
   server: "This server's",
 };

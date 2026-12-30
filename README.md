@@ -65,7 +65,7 @@ Human-in-the-loop incident copilot, natural-language status-history query, and w
 
 ## Architecture at a glance
 
-WatchDog follows the backend boilerplate's Clean Architecture, DDD, CQRS, functional-programming, and vertical-slice conventions. Feature code lives under `src/modules/<feature>/`, and modules do not import each other directly; cross-module request/response work goes through command/query buses, while fire-and-forget work goes through events. The runtime uses two entrypoints from one image: `api` serves REST, GraphQL, auth, and real-time clients, while `worker` runs maintenance transitions, status and draft-incident reconciliation, monitor checks, uptime rollups, retention and notification emails. The in-process event bus remains useful inside a single process, but `api` and `worker` do not share memory, so cross-process and client fanout uses Postgres `LISTEN/NOTIFY` as the backplane. Tenant isolation is shared-database, row-scoped by `org_id`, and Postgres RLS is the tenant boundary: isolation does not depend on a repository remembering an `org_id` predicate, so `api` and `worker` refuse to start as a role RLS does not bind.
+WatchDog follows the backend boilerplate's Clean Architecture, DDD, CQRS, functional-programming, and vertical-slice conventions. Feature code lives under `src/modules/<feature>/`, and modules do not import each other directly; cross-module request/response work goes through command/query buses, while fire-and-forget work goes through events. The runtime uses two entrypoints from one image: `api` serves REST, GraphQL, auth, and real-time clients, while `worker` runs maintenance transitions, status and draft-incident reconciliation, monitor checks, uptime rollups, retention, notification emails and the weekly AI digests. The in-process event bus remains useful inside a single process, but `api` and `worker` do not share memory, so cross-process and client fanout uses Postgres `LISTEN/NOTIFY` as the backplane. Tenant isolation is shared-database, row-scoped by `org_id`, and Postgres RLS is the tenant boundary: isolation does not depend on a repository remembering an `org_id` predicate, so `api` and `worker` refuse to start as a role RLS does not bind.
 
 For the full architecture, see [ARCHITECTURE.md](./docs/genesis/ARCHITECTURE.md).
 
@@ -164,7 +164,7 @@ watchdog/
 │   │   ├── monitoring/
 │   │   ├── notification/
 │   │   ├── status-page/
-│   │   └── ai/                # provider port, Azure adapter, call gate, drafts of incident updates and postmortems, weekly digests, reads of all three, and answers to questions about uptime, incidents and maintenance
+│   │   └── ai/                # provider port, Azure adapter, call gate, drafts of incident updates and postmortems, weekly digests on request and on Mondays, reads of all three, and answers to questions about uptime, incidents and maintenance
 │   ├── server/
 │   │   ├── auth/              # Better Auth instance, active-org and role resolution
 │   │   └── realtime/          # LISTEN connection, admin subscription

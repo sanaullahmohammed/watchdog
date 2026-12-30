@@ -272,4 +272,56 @@ describe('env.ts', { concurrency: 4 }, () => {
     assert.equal(result.code, 1, result.output);
     assert.match(result.output, /AI_CALL_TIMEOUT_MS/);
   });
+
+  /** An overdue window and a time limit, beside the interval of 60000. */
+  const pass = (overdue: string, timeout?: string) => ({
+    WORKER_PASS_OVERDUE_MS: overdue,
+    ...(timeout ? { AI_CALL_TIMEOUT_MS: timeout } : {}),
+  });
+  const NO_ROOM =
+    'With an AI endpoint and key, WORKER_PASS_OVERDUE_MS (120000) must be at least 10000 more than AI_PASS_INTERVAL_MS (60000) and AI_CALL_TIMEOUT_MS (55000) together';
+
+  for (const [label, variables, refusal] of [
+    [
+      'an overdue window at the AI interval',
+      pass('60000'),
+      'WORKER_PASS_OVERDUE_MS (60000) must be greater than AI_PASS_INTERVAL_MS (60000)',
+    ],
+    ['AI and exactly 10000 to spare', set(pass('120000', '50000'))],
+    [
+      'AI and 9999 to spare',
+      set(pass('120000', '50001')),
+      'WORKER_PASS_OVERDUE_MS (120000) must be at least 10000 more than AI_PASS_INTERVAL_MS (60000) and AI_CALL_TIMEOUT_MS (50001) together',
+    ],
+    ['AI and too long a time limit', set(pass('120000', '55000')), NO_ROOM],
+    ['no AI and the same time limit', pass('120000', '55000')],
+  ] as const) {
+    it(`${refusal ? 'stops' : 'starts'} with ${label}`, async () => {
+      const result = await load(variables);
+      assert.equal(result.code, refusal ? 1 : 0, result.output);
+      if (refusal) assert.ok(result.output.includes(refusal), result.output);
+    });
+  }
+
+  for (const value of ['999', '2147483648', '1500.5', '']) {
+    it(`stops on AI_PASS_INTERVAL_MS set to ${JSON.stringify(value)}`, async () => {
+      const result = await load({ AI_PASS_INTERVAL_MS: value });
+      assert.equal(result.code, 1, result.output);
+      assert.match(result.output, /env\/AI_PASS_INTERVAL_MS must /);
+    });
+  }
+
+  it('loads AI_PASS_INTERVAL_MS into the worker settings, 60000 by default', async () => {
+    const env = join(__dirname, 'env.ts');
+    for (const [variables, expected] of [
+      [{}, 60_000],
+      [{ AI_PASS_INTERVAL_MS: '1000' }, 1_000],
+    ] as const) {
+      const result = await runFromOwnFolder({
+        script: `console.log('INTERVAL=' + require(${JSON.stringify(env)}).default.worker.aiIntervalMs)`,
+        dotenv: { ...MADE_UP_SETTINGS, ...variables },
+      });
+      assert.match(result.output, new RegExp(`^INTERVAL=${expected}$`, 'm'));
+    }
+  });
 });

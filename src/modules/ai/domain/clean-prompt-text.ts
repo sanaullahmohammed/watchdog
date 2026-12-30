@@ -19,8 +19,18 @@ const SECRET = '[secret removed]';
 /** The escape that follows a backslash in JSON text: `\n`, or `\u0041`. */
 const JSON_ESCAPE = String.raw`(?:[bfnrt]|u[0-9a-f]{4})`;
 
-/** A space or a tab, which JSON text writes as `\t`. */
-const BLANK = String.raw`(?:[ \t]|\\t)`;
+/** A blank that `\s` does not count. */
+const ZERO_WIDTH_SPACE = String.raw`\u200B`;
+
+/**
+ * A blank within a line: what `\s` counts but the line breaks, the zero-width
+ * space, and a tab as JSON text writes it, `\t`.
+ */
+const BLANK = String.raw`(?:[^\S\n\v\f\r\u2028\u2029]|${ZERO_WIDTH_SPACE}|\\t)`;
+
+/** The first or last line of a private key block. */
+const keyLine = (edge: 'BEGIN' | 'END') =>
+  String.raw`-----${edge}${BLANK}(?:[A-Z]|${BLANK}){0,30}PRIVATE${BLANK}KEY-----`;
 
 /**
  * Where a word begins, for a rule that must not start in the middle of one.
@@ -56,9 +66,10 @@ const unlessOrdinary =
 
 /**
  * A secret's characters. It neither ends with a `}` of the JSON, nor starts
- * with a brace, or with the `:` that follows a key ending like a label.
+ * with a brace, or with the `:` that follows a key ending like a label. It
+ * does not end with a zero-width space, and starts with one only after a quote.
  */
-const SECRET_VALUE = String.raw`(?![{}]|(?<=["']):)[^\s"'\\,;&[\]]*[^\s"'\\,;&[\]}]`;
+const SECRET_VALUE = String.raw`(?![{}]|(?<=["']):|(?<!["'])${ZERO_WIDTH_SPACE})[^\s"'\\,;&[\]]*[^\s"'\\,;&[\]}${ZERO_WIDTH_SPACE}]`;
 
 /** A value after a label, and what may stand around it: `password: x`, `token="x"`. */
 const VALUE = String.raw`((?:\\?["'])?)(${BLANK}*[:=]${BLANK}*)((?:\\?["'])?)(${SECRET_VALUE})`;
@@ -115,8 +126,11 @@ const RULES: readonly Rule[] = [
   {
     // The whole block goes, its first and last line included. Of a block that
     // was cut off, the long runs go and the words after them stay.
-    pattern:
-      /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?:(?!-----)[^"'\\]|\\[nrt])*-----END [A-Z ]{0,30}PRIVATE KEY-----|(?:(?:\s|\\[nrt])*[A-Za-z0-9+/=]{16,})*)/g,
+    pattern: new RegExp(
+      keyLine('BEGIN') +
+        String.raw`(?:(?:(?!-----)[^"'\\]|\\[nrt])*${keyLine('END')}|(?:(?:\s|${ZERO_WIDTH_SPACE}|\\[nrt])*[A-Za-z0-9+/=]{16,})*)`,
+      'g',
+    ),
     replace: () => SECRET,
   },
   {
@@ -147,8 +161,10 @@ const RULES: readonly Rule[] = [
   },
   {
     // The value of a `Cookie` header goes whole: every pair names a session.
+    // A name starts with a zero-width space only after a quote or before the
+    // `=`, so that not each of many such spaces is tried, which costs time.
     pattern: new RegExp(
-      String.raw`(cookie(?:\\?["'])?${BLANK}*:${BLANK}*(?:\\?["'])?)[^\s"'\\;=,{}[\]]{1,256}=[^\s"'\\;[\]]+(?:;${BLANK}*[^\s"'\\;=[\]]+(?:=[^\s"'\\;[\]]*)?)*`,
+      String.raw`(cookie(?:\\?["'])?${BLANK}*:${BLANK}*(?:\\?["'])?)(?:(?<=["'])|(?!${ZERO_WIDTH_SPACE}(?!=)))[^\s"'\\;=,{}[\]]{1,256}=[^\s"'\\;[\]]+(?:;${BLANK}*[^\s"'\\;=[\]]+(?:=[^\s"'\\;[\]]*)?)*`,
       'gi',
     ),
     replace: (match) => `${match[1]}${SECRET}`,
@@ -173,7 +189,7 @@ const RULES: readonly Rule[] = [
   {
     // The value after the label of another secret.
     pattern: new RegExp(
-      String.raw`((?:secret|token|credential|signature|(?:api|access|private|secret|account|auth)[ _-]?key)s?|\bsig)${VALUE}`,
+      String.raw`((?:secret|token|credential|signature|(?:api|access|private|secret|account|auth)(?:[_-]|${BLANK}*)key)s?|\bsig)${VALUE}`,
       'gi',
     ),
     replace: unlessOrdinary(keepLabel),

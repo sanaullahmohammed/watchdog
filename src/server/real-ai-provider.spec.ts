@@ -202,8 +202,9 @@ describe('who uses the provider', () => {
   it('takes it from the container in the gate alone', () => {
     assert.deepEqual(naming('llmProvider'), [
       GATE,
-      // These two only ask whether there is a provider.
+      // These three only ask whether there is a provider.
       'src/modules/ai/commands/update-ai-settings/update-ai-settings.handler.ts',
+      'src/modules/ai/commands/write-due-weekly-digest/write-due-weekly-digest.handler.ts',
       'src/modules/ai/index.ts',
       'src/modules/ai/queries/get-ai-settings/get-ai-settings.handler.ts',
       // The wiring.

@@ -60,3 +60,10 @@ export interface WeekHistory {
   /** Those that were checked in the week and had no failed check. */
   servicesWithoutFailedChecks: number;
 }
+
+/** No incident was open, no maintenance planned and no failed check counted. */
+export const nothingHappened = ({
+  incidents,
+  maintenance,
+  services,
+}: WeekHistory) => !incidents.count && !maintenance.count && !services.count;

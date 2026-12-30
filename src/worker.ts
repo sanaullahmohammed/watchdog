@@ -1,6 +1,10 @@
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { env } from '@/config';
 import {
+  type WriteDueWeeklyDigestCommandResult,
+  writeDueWeeklyDigestCommand,
+} from '@/modules/ai/commands/write-due-weekly-digest/write-due-weekly-digest.handler';
+import {
   type CreateDraftFromMonitorCommandResult,
   createDraftFromMonitorCommand,
 } from '@/modules/incident/commands/create-draft-from-monitor/create-draft-from-monitor.handler';
@@ -50,6 +54,9 @@ import { dispatchBudgetMs } from '@/worker-dispatch-budget';
 import { createWorkerHealth, type WorkerHealth } from '@/worker-health';
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
+/** How long an AI pass goes on beside its one call. ARCHITECTURE 5.7. */
+const AI_PASS_BUDGET_MS = 5_000;
+const AI_LOOP = 'ai';
 const MAINTENANCE_LOOP = 'maintenance';
 const MONITOR_LOOP = 'monitor';
 const NOTIFICATION_LOOP = 'notification';
@@ -546,6 +553,69 @@ export async function runNotificationPass(
   }
 }
 
+// The organization the AI pass visited last, where the next one goes on.
+// Process-wide, like the check registry.
+let lastAiVisit: string | undefined;
+
+/**
+ * One AI pass (story 7.13, ARCHITECTURE 5.7): WriteDueWeeklyDigestCommand for
+ * each organization in turn, after the one visited last, until one call was
+ * sent, the budget is spent, every organization was visited once or `signal`
+ * aborts. The time is looked at between two visits, so a pass makes at least one.
+ *
+ * A limit does not end the pass, which still takes up and finishes weeks. One
+ * organization's failure is logged and the rest still run. The pass rejects,
+ * with no cause, only when discovery failed, or when it sent no call and every
+ * organization it visited failed: a provider that is down is no failure.
+ */
+export async function runAiPass(
+  app: FastifyInstance,
+  logger: FastifyBaseLogger,
+  // Tests pass their own organizations and budget. The worker passes only the
+  // signal.
+  options: {
+    orgIds?: readonly string[];
+    budgetMs?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<void> {
+  const started = performance.now();
+  const budgetMs = options.budgetMs ?? AI_PASS_BUDGET_MS;
+  let orgIds: readonly string[];
+  try {
+    orgIds = options.orgIds ?? (await listOrganizationIds());
+  } catch (error) {
+    logger.error({ err: error }, 'tenant discovery failed; skipping this pass');
+    throw new Error('tenant discovery failed');
+  }
+
+  // From the oldest if the one visited last is gone, or there was none.
+  const next = lastAiVisit ? orgIds.indexOf(lastAiVisit) + 1 : 0;
+  let visited = 0;
+  let failed = 0;
+  let sent = false;
+  for (const orgId of [...orgIds.slice(next), ...orgIds.slice(0, next)]) {
+    if (options.signal?.aborted) break;
+    if (visited > 0 && performance.now() - started >= budgetMs) break;
+    lastAiVisit = orgId;
+    visited += 1;
+    try {
+      ({ sent } =
+        await app.commandBus.execute<WriteDueWeeklyDigestCommandResult>(
+          writeDueWeeklyDigestCommand({ orgId }),
+        ));
+    } catch (error) {
+      failed += 1;
+      logger.error({ orgId, err: error }, 'AI pass failed for organization');
+    }
+    if (sent) break;
+  }
+
+  if (!sent && visited > 0 && failed === visited) {
+    throw new Error(`every organization failed (${visited})`);
+  }
+}
+
 /**
  * The closing steps of shutdown. Never rejects: a failed app.close() is logged
  * and the pool is still ended, so the process can exit.
@@ -624,15 +694,19 @@ export function startLoop(options: {
 }
 
 /**
- * Background entrypoint. Three loops share the process: maintenance
+ * Background entrypoint. Four loops share the process: maintenance
  * (runWorkerPass: ORGANIZATION_STEPS for each organization, then partition
- * maintenance), the monitor loop (due checks) and the notification loop (who
- * is owed each public change). One image, two commands, separate processes
- * that share no memory.
+ * maintenance), the monitor loop (due checks), the notification loop (who is
+ * owed each public change) and the AI loop (the weekly digests). One image, two
+ * commands, separate processes that share no memory.
  */
 export async function startWorker(
-  // Only the test seam passes this; src/index.ts passes nothing.
-  options: { orgIds?: readonly string[] } = {},
+  // Only the test seam passes these; src/index.ts passes nothing. `prepare`
+  // may replace parts of the app before any handler is built from them.
+  options: {
+    orgIds?: readonly string[];
+    prepare?: (app: FastifyInstance) => void;
+  } = {},
 ) {
   // The worker builds the same instance the api does, without listening. That
   // is what registers the command handlers in the DI container; the dependency
@@ -646,6 +720,7 @@ export async function startWorker(
     { logger: { level: env.log.level } },
     { realAiProvider: true },
   );
+  options.prepare?.(app);
   await app.ready();
   const logger = app.log;
 
@@ -659,7 +734,7 @@ export async function startWorker(
 
   const health = createWorkerHealth({
     path: env.worker.heartbeatPath,
-    loops: [MAINTENANCE_LOOP, MONITOR_LOOP, NOTIFICATION_LOOP],
+    loops: [MAINTENANCE_LOOP, MONITOR_LOOP, NOTIFICATION_LOOP, AI_LOOP],
     logger,
   });
   health.write();
@@ -682,8 +757,9 @@ export async function startWorker(
     health,
     logger,
   });
-  // Aborted first in shutdown: the dispatch phase claims nothing more, and the
-  // send in flight finishes and is recorded before the pass resolves.
+  // Aborted first in shutdown: the dispatch phase claims nothing more and the
+  // AI pass begins no other visit; the send or the call in flight finishes and
+  // is recorded before the pass resolves.
   const stopClaiming = new AbortController();
   const notification = startLoop({
     name: NOTIFICATION_LOOP,
@@ -693,6 +769,18 @@ export async function startWorker(
         signal: stopClaiming.signal,
       }),
     intervalMs: env.worker.notificationIntervalMs,
+    health,
+    logger,
+  });
+
+  const ai = startLoop({
+    name: AI_LOOP,
+    pass: () =>
+      runAiPass(app, logger, {
+        orgIds: options.orgIds,
+        signal: stopClaiming.signal,
+      }),
+    intervalMs: env.worker.aiIntervalMs,
     health,
     logger,
   });
@@ -721,6 +809,7 @@ export async function startWorker(
     maintenance.stop();
     monitor.stop();
     notification.stop();
+    ai.stop();
     // Stop taking new work: checks still waiting for a slot are dropped and
     // stay due for the next worker; checks already running finish.
     checkLimiter.close();
@@ -732,6 +821,7 @@ export async function startWorker(
       ['maintenance', maintenance.inFlight],
       ['monitor', monitor.inFlight],
       ['notification', notification.inFlight],
+      ['ai', ai.inFlight],
     ] as const;
     for (const [name, pending] of inFlight) {
       if (pending) {

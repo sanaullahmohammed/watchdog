@@ -7,6 +7,7 @@ import { env } from '@/config';
 import type { AiCallRequest } from '@/modules/ai/application/ai-call-gate.service';
 import {
   AiCallMistakeError,
+  AiContentFilteredError,
   AiLimitReachedError,
   AiNotSwitchedOnError,
   AiUnavailableError,
@@ -18,7 +19,10 @@ import {
 } from '@/modules/ai/domain/llm-provider.port';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
-import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import {
+  type TenantTransaction,
+  withTenantTransaction,
+} from '@/shared/db/tenant-transaction';
 import {
   type AiCaller,
   type AiScope,
@@ -30,7 +34,9 @@ import {
   ONE_AI_CALL as ONE,
   AI_SCOPES as SCOPES,
   setAiCount,
+  setWorkerCalls,
   switchAi,
+  workerCalls,
 } from '@/shared/testing/ai';
 import { testClock } from '@/shared/testing/clock';
 import { gql } from '@/shared/testing/graphql';
@@ -758,6 +764,116 @@ describe('a call that was sent', () => {
     assert.equal(response.statusCode, 429, response.body);
     assert.deepEqual(lines, []);
   });
+});
+
+describe('a call of the worker (story 7.13)', () => {
+  const work = (
+    orgId: string,
+    recordTry: (tx: TenantTransaction) => Promise<void> = async () => {},
+  ) =>
+    gateOf(app).call({
+      orgId,
+      userId: null,
+      recordTry,
+      purpose: 'weekly-digest',
+      messages: [{ role: 'user', content: 'made up' }],
+      output: { name: 'anything', schema: {}, parse: (value) => value },
+      maxOutputTokens: 100,
+    });
+
+  it('counts the worker, the organization and the server, then records the try', async () => {
+    const caller = await newCaller();
+    const seen: unknown[] = [];
+
+    await work(caller.orgId, async (tx) => {
+      const own = await tx.sql`
+        select scope, calls from ai_usage
+        where day = ${clock.day()} and scope_id in ('', ${caller.orgId})
+        order by scope
+      `;
+      // Counted in this transaction, and not yet for anybody else.
+      seen.push([...own], await workerCalls(clock.day()));
+    });
+
+    assert.deepEqual(seen, [
+      [
+        { scope: 'organization', calls: 1 },
+        { scope: 'server', calls: 1 },
+        { scope: 'worker', calls: 1 },
+      ],
+      0,
+    ]);
+    assert.equal(await workerCalls(clock.day()), 1);
+    assert.deepEqual(await counts(caller), {
+      person: 0,
+      organization: 1,
+      server: 1,
+    });
+    assert.equal(fake.requests.length, 1);
+  });
+
+  it('counts nothing and sends nothing where the try cannot be recorded', async () => {
+    const caller = await newCaller();
+    const refusal = new Error('tried by another');
+
+    await assert.rejects(
+      work(caller.orgId, async () => {
+        throw refusal;
+      }),
+      (error) => error === refusal,
+    );
+
+    assert.equal(await workerCalls(clock.day()), 0);
+    assert.deepEqual(await counts(caller), NONE);
+    assert.equal(fake.requests.length, 0);
+  });
+
+  it('names the worker first, then the organization and the server, and records no try', async () => {
+    const caller = await newCaller();
+    let tries = 0;
+    const refused = (message: string) =>
+      assert.rejects(
+        work(caller.orgId, async () => {
+          tries += 1;
+        }),
+        { message },
+      );
+    await setWorkerCalls(clock.day(), 50);
+    for (const scope of SCOPES) await setCount(scope, caller, LIMITS[scope]);
+
+    await refused(
+      "The worker's daily limit of AI calls (50) is reached. It ends at midnight UTC.",
+    );
+    await setWorkerCalls(clock.day(), 49);
+    await refused(LIMIT_TEXTS.organization);
+    await setCount('organization', caller, 0);
+    await refused(LIMIT_TEXTS.server);
+
+    assert.equal(tries, 0);
+    assert.equal(await workerCalls(clock.day()), 49);
+    assert.equal(fake.requests.length, 0);
+  });
+
+  for (const failure of ['http-status', 'finish-reason'] as const) {
+    it(`tells a ${failure} of the content filter apart, and a member nothing of it`, async () => {
+      const caller = await newCaller();
+      let code = 'content_filter';
+      fake.answer = () => {
+        throw new LlmProviderError(failure, { code });
+      };
+
+      await assert.rejects(work(caller.orgId), AiContentFilteredError);
+      await expectBoth(app, caller, 503, UNAVAILABLE);
+
+      code = 'something else';
+      await assert.rejects(
+        work(caller.orgId),
+        (error) =>
+          error instanceof AiUnavailableError &&
+          !(error instanceof AiContentFilteredError),
+      );
+    });
+  }
 });
 
 describe('an app that closes', () => {
