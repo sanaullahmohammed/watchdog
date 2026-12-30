@@ -244,7 +244,8 @@ export function utcToday(): Promise<Date> {
 
 /**
  * Upserts one uptime rollup row directly, with counts consistent with its
- * ratio (100 checks). `day` is a UTC midnight `Date`, usually from `utcToday()`.
+ * ratio: 100 checks, unless `totalChecks` says otherwise. `day` is a UTC
+ * midnight `Date`, usually from `utcToday()`.
  */
 export async function insertUptimeRollup(
   orgId: string,
@@ -253,9 +254,10 @@ export async function insertUptimeRollup(
     day: Date;
     uptimeRatio: number;
     worstStatus: UptimeDayStatus;
+    totalChecks?: number;
   },
 ) {
-  const total = 100;
+  const total = rollup.totalChecks ?? 100;
   const successful = Math.round(rollup.uptimeRatio * total);
   await withTenantTransaction(orgId, async ({ sql: tx }) => {
     await tx`

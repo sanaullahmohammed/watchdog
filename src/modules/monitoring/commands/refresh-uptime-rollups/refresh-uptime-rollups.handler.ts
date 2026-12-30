@@ -1,6 +1,7 @@
 import { env } from '@/config';
 import { monitoringActionCreator } from '@/modules/monitoring';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import { addDays } from '@/shared/domain/utc-day';
 import { uptimeRollupRefreshedEvent } from '@/shared/events/monitor.events';
 
 /** The days retention dropped before they were rolled up, or null. */
@@ -19,11 +20,6 @@ export const refreshUptimeRollupsCommand = monitoringActionCreator<{
   orgId: string;
 }>('refresh_uptime_rollups');
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const addDays = (day: string, n: number) =>
-  new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS)
-    .toISOString()
-    .slice(0, 10);
 // YYYY-MM-DD strings order the same as the days they name.
 const least = (a: string, b: string) => (a < b ? a : b);
 const greatest = (a: string, b: string) => (a > b ? a : b);

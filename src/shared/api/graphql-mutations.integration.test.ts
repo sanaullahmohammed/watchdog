@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
-import { deleteAiCounts, switchAi } from '@/shared/testing/ai';
+import { aiCounts, deleteAiCounts, switchAi } from '@/shared/testing/ai';
 import { testClock } from '@/shared/testing/clock';
 import {
   createMonitor,
@@ -415,6 +415,19 @@ const registry: Record<string, Entry> = {
     field: 'incidentId',
     snapshot: count('ai_drafts'),
   },
+  askQuestion: {
+    query: `mutation ($input: AskQuestionPayload!) {
+      askQuestion(input: $input) { question answer caveats }
+    }`,
+    valid: async () => {
+      await switchAi(orgId, true);
+      return { input: { question: 'What was the uptime?' } };
+    },
+    returns: 'object',
+    invalid: async () => ({ input: { question: ' ' } }),
+    field: 'question',
+    snapshot: async () => aiCounts(clock.day(), { orgId, userId }),
+  },
   savePostmortem: {
     query: `mutation ($id: ID!, $input: SavePostmortemPayload!) { savePostmortem(id: $id, input: $input) }`,
     valid: async () => {
@@ -439,16 +452,25 @@ describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
     // A made-up AI, whose calls are counted on a day of this file's own.
     app.diContainer.register({
       llmProvider: asValue(
-        new FakeLlmProvider(({ purpose }) =>
-          purpose === 'postmortem-draft'
+        new FakeLlmProvider(({ purpose }) => {
+          if (purpose === 'nl-query') {
+            return {
+              kind: 'uptime',
+              services: [],
+              from: null,
+              to: null,
+              asksWhenStatusChanged: false,
+            };
+          }
+          return purpose === 'postmortem-draft'
             ? {
                 summary: 'Drafted.',
                 impact: 'Drafted.',
                 resolution: 'Drafted.',
                 caveats: [],
               }
-            : { message: 'Drafted.', caveats: [] },
-        ),
+            : { message: 'Drafted.', caveats: [] };
+        }),
       ),
       clock: asValue(clock.now),
     });
