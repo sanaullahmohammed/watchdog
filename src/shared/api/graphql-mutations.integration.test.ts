@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import { asValue } from 'awilix';
 import type { FastifyInstance } from 'fastify';
+import { latestEndedWeek } from '@/modules/ai/domain/digest-week';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
@@ -13,7 +14,9 @@ import {
   createService,
   createServiceGroup,
   declareIncident,
+  insertIncidents,
   scheduleMaintenance,
+  setRollupProgress,
   transitionIncident,
 } from '@/shared/testing/fixtures';
 import { type GraphqlResult, gql } from '@/shared/testing/graphql';
@@ -415,6 +418,36 @@ const registry: Record<string, Entry> = {
     field: 'incidentId',
     snapshot: count('ai_drafts'),
   },
+  draftWeeklyDigest: {
+    query: `mutation ($input: DraftWeeklyDigestPayload!) {
+      draftWeeklyDigest(input: $input) {
+        id
+        weekStart
+        weekEnd
+        summary
+        highlights
+        recommendedFollowUps { title rationale priority }
+        incidents { incidentId title status impact startedAt resolvedAt }
+        maintenance { maintenanceId title status scheduledStartAt scheduledEndAt }
+        uptime { serviceId serviceName totalChecks failedChecks uptimeRatio }
+        caveats
+      }
+    }`,
+    valid: async () => {
+      await switchAi(orgId, true);
+      // Something happened in the latest week, and its uptime is counted.
+      const week = latestEndedWeek(clock.day());
+      await setRollupProgress(orgId, new Date(week.to));
+      await insertIncidents(orgId, [
+        { title: 'Payments fail', startedAt: `${week.from}T12:00:00Z` },
+      ]);
+      return { input: {} };
+    },
+    returns: 'object',
+    invalid: async () => ({ input: { weekStart: 'today' } }),
+    field: 'weekStart',
+    snapshot: count('ai_drafts'),
+  },
   askQuestion: {
     query: `mutation ($input: AskQuestionPayload!) {
       askQuestion(input: $input) { question answer caveats }
@@ -464,6 +497,9 @@ describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
               maintenanceStatuses: [],
               asksWhenStatusChanged: false,
             };
+          }
+          if (purpose === 'weekly-digest') {
+            return { summary: 'Drafted.', caveats: [] };
           }
           return purpose === 'postmortem-draft'
             ? {

@@ -17,6 +17,12 @@ export const aiPostmortemDraftedEvent = aiEventCreator<{
   incidentId: string;
 }>('postmortem_drafted');
 
+/** Ids only: the drafted text never travels in an event. */
+export const aiWeeklyDigestDraftedEvent = aiEventCreator<{
+  draftId: string;
+  orgId: string;
+}>('weekly_digest_drafted');
+
 /** Who asked, and nothing of the question or the answer. */
 export const aiNlQueryAnsweredEvent = aiEventCreator<{
   orgId: string;

@@ -28,7 +28,7 @@ import {
   transitionIncident,
 } from '@/shared/testing/fixtures';
 import { gql } from '@/shared/testing/graphql';
-import { rowsOf } from '@/shared/testing/tenant';
+import { rowsOf, rowsOfEach } from '@/shared/testing/tenant';
 import { validatorFor } from '@/shared/validation/typebox-guard';
 
 /**
@@ -545,15 +545,13 @@ describe('a postmortem', () => {
     await insertConfirmedSubscriber(orgId, '-1 day');
     await app.eventBus.drain();
     const rows = () =>
-      Promise.all(
-        [
-          'incidents',
-          'incident_updates',
-          'incident_service_impacts',
-          'services',
-          'notification_deliveries',
-        ].map((table) => rowsOf(orgId, table)),
-      );
+      rowsOfEach(orgId, [
+        'incidents',
+        'incident_updates',
+        'incident_service_impacts',
+        'services',
+        'notification_deliveries',
+      ]);
     const announced: unknown[] = [];
     for (const { type } of Object.values(incidentEvents)) {
       app.eventBus.on(type, ({ payload }) => announced.push(payload));

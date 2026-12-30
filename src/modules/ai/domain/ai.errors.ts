@@ -1,3 +1,4 @@
+import type { Week } from '@/modules/ai/domain/digest-week';
 import {
   ConflictException,
   ServiceUnavailableException,
@@ -43,6 +44,33 @@ export class DraftIncidentDismissedError extends ConflictException {
   constructor() {
     super(
       'This draft incident was dismissed, so there is nothing to write a postmortem about.',
+    );
+  }
+}
+
+/** How a refusal of a digest names its week. */
+const nameOf = ({ from, to }: Week) => `the week from ${from} to ${to} (UTC)`;
+
+export class NothingHappenedError extends ConflictException {
+  constructor(week: Week) {
+    super(
+      `Nothing happened in ${nameOf(week)}: no incident was open, no maintenance was planned and no failed check is on record. So there is nothing to write about.`,
+    );
+  }
+}
+
+export class WeekNotCompleteError extends ConflictException {
+  constructor(week: Week) {
+    super(
+      `The checks of ${nameOf(week)} are not all counted yet. Try again later. A week is usually complete at 01:00 UTC on the Monday after it.`,
+    );
+  }
+}
+
+export class WeekUptimeDeletedError extends ConflictException {
+  constructor(week: Week) {
+    super(
+      `The daily uptime of ${nameOf(week)} is no longer stored in full, so no complete digest can be written.`,
     );
   }
 }

@@ -21,6 +21,7 @@ type DraftRow = Omit<StoredAiDraft, 'acceptedAs'> & {
  */
 const selectDrafts = (tx: TenantTransaction, content = tx.sql``) => tx.sql`
   select d.id, d.kind, d.incident_id as "incidentId",
+         d.week_start::text as "weekStart",
          d.requested_by_user_id as "requestedByUserId",
          d.created_at as "createdAt",
          coalesce(u.id, p.id) as "acceptedId",
@@ -77,13 +78,17 @@ export default function aiDraftRepository() {
 
     /** The new draft's id. */
     async insert(tx: TenantTransaction, draft: NewAiDraft): Promise<string> {
+      const [incidentId, weekStart] =
+        draft.kind === 'weekly_digest'
+          ? [null, draft.weekStart]
+          : [draft.incidentId, null];
       const [row] = await tx.sql<{ id: string }[]>`
         insert into ai_drafts (
-          org_id, kind, incident_id, content, sources, requested_by_user_id,
+          org_id, kind, incident_id, week_start, content, sources, requested_by_user_id,
           provider, deployment, provider_request_id, input_tokens,
           output_tokens
         ) values (
-          ${tx.orgId}, ${draft.kind}, ${draft.incidentId},
+          ${tx.orgId}, ${draft.kind}, ${incidentId}, ${weekStart},
           ${tx.sql.json({ ...draft.content })},
           ${tx.sql.json(draft.sources.map((source) => ({ ...source })))},
           ${draft.requestedByUserId}, ${draft.provider}, ${draft.deployment},

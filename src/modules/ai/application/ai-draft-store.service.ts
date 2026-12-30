@@ -1,5 +1,5 @@
 import { env } from '@/config';
-import type { NewAiDraft } from '@/modules/ai/domain/ai-draft.types';
+import type { DraftedContent } from '@/modules/ai/domain/ai-draft.types';
 import type { LlmStructuredResponse } from '@/modules/ai/domain/llm-provider.port';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import { NotFoundException } from '@/shared/exceptions';
@@ -14,10 +14,7 @@ export default function aiDraftStoreService({
     /** The new draft's id. */
     async store(
       orgId: string,
-      draft: Pick<
-        NewAiDraft,
-        'kind' | 'incidentId' | 'content' | 'sources' | 'requestedByUserId'
-      >,
+      draft: DraftedContent,
       {
         usage,
         providerRequestId,
@@ -37,9 +34,13 @@ export default function aiDraftStoreService({
         );
       } catch (error) {
         // The organization, and the incident with it, can be deleted while
-        // the AI writes.
+        // the AI writes. A digest has only the organization to lose.
         if ((error as { code?: string }).code === FOREIGN_KEY_VIOLATION) {
-          throw new NotFoundException(`Incident ${draft.incidentId} not found`);
+          throw new NotFoundException(
+            draft.kind === 'weekly_digest'
+              ? 'This organization no longer exists.'
+              : `Incident ${draft.incidentId} not found`,
+          );
         }
         throw error;
       }

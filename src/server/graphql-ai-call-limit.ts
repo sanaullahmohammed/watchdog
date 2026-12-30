@@ -11,6 +11,7 @@ import { createOnePerOperation } from '@/server/graphql-selection-limit';
 export const AI_MUTATIONS: readonly string[] = [
   'draftIncidentUpdate',
   'draftPostmortem',
+  'draftWeeklyDigest',
   'askQuestion',
 ];
 

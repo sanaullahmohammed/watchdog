@@ -85,6 +85,33 @@ const REMOVED: readonly [string, string, string][] = [
     'ef95e4aebbdf0e6e1e9d023abe05eb7cbd744c93',
     'ef95e4aebbdf0e6e1e9d023abe05eb7cbd744c93',
   ],
+  // A tab, in each place that takes a space.
+  ['a password with a tab before the colon', 'password\t: hunter', 'hunter'],
+  ['a password with a tab after the colon', 'password:\thunter', 'hunter'],
+  [
+    'an authorization with a tab before the colon',
+    'authorization\t: abc123DEF',
+    'abc123DEF',
+  ],
+  [
+    'an authorization with a tab after the colon',
+    'authorization:\tabc123DEF',
+    'abc123DEF',
+  ],
+  [
+    'what follows a scheme and a tab',
+    'authorization: Token\tabc123DEF',
+    'abc123DEF',
+  ],
+  ['a cookie with a tab before the colon', 'cookie\t: sid=abc123', 'abc123'],
+  ['a cookie with a tab after the colon', 'cookie:\tsid=abc123', 'abc123'],
+  ['the pair of a cookie after a tab', 'cookie: a=1;\tsid=abc123', 'abc123'],
+  ['a bearer token after a tab', 'Bearer\tabc123DEF', 'abc123DEF'],
+  [
+    'a bearer token after Bearer twice, and tabs',
+    'Bearer\tBearer\tabc123DEF',
+    'abc123DEF',
+  ],
 ];
 
 /** A URL keeps everything but its login. */
@@ -143,6 +170,9 @@ const KEPT: readonly [string, string][] = [
   ['secret as an ordinary word', 'secret santa'],
   ['an ordinary word after a token label', 'token: expired'],
   ['a short hash', 'sha 3f2a9c1'],
+  ['an ordinary word after a token label and a tab', 'token:\texpired'],
+  ['ordinary words after Authorization and tabs', 'Authorization:\tnot\tvalid'],
+  ['a path with Basic and a backslash before a t', 'C:\\Basic\\temp'],
 ];
 
 /** The text in a JSON document, where quotes and backslashes are escaped. */
@@ -172,6 +202,7 @@ describe('cleanPromptText', () => {
   for (const [kind, text] of KEPT) {
     it(`keeps ${kind}`, () => {
       assert.equal(cleanPromptText(text), text);
+      assert.equal(cleanPromptText(inJson(text)), inJson(text));
     });
   }
 
@@ -300,6 +331,8 @@ describe('cleanPromptText on random texts', () => {
     ',',
     ' ',
     '\n',
+    '\t',
+    '\\t',
     'word',
     '550e8400-e29b-41d4-a716-446655440000',
     '2026-10-06T18:05:48.861Z',

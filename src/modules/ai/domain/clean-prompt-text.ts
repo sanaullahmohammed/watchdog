@@ -5,7 +5,8 @@
  *
  * A prompt holds its data as JSON, so no rule takes a quote, a backslash or a
  * bracket of the JSON, and in JSON text the letter of an escape such as `\n`
- * is no part of the word after it. The rules are repeated until nothing
+ * is no part of the word after it. The one escape a rule reads over is `\t`,
+ * because a tab stands where a space can. The rules are repeated until nothing
  * changes, five times at most, because two secrets with no space between them
  * can need a second pass. Each quantifier is bounded or matches a character class in one step,
  * so the time grows only with the length of the text.
@@ -17,6 +18,9 @@ const SECRET = '[secret removed]';
 
 /** The escape that follows a backslash in JSON text: `\n`, or `\u0041`. */
 const JSON_ESCAPE = String.raw`(?:[bfnrt]|u[0-9a-f]{4})`;
+
+/** A space or a tab, which JSON text writes as `\t`. */
+const BLANK = String.raw`(?:[ \t]|\\t)`;
 
 /**
  * Where a word begins, for a rule that must not start in the middle of one.
@@ -57,7 +61,7 @@ const unlessOrdinary =
 const SECRET_VALUE = String.raw`(?![{}]|(?<=["']):)[^\s"'\\,;&[\]]*[^\s"'\\,;&[\]}]`;
 
 /** A value after a label, and what may stand around it: `password: x`, `token="x"`. */
-const VALUE = String.raw`((?:\\?["'])?)([ \t]*[:=][ \t]*)((?:\\?["'])?)(${SECRET_VALUE})`;
+const VALUE = String.raw`((?:\\?["'])?)(${BLANK}*[:=]${BLANK}*)((?:\\?["'])?)(${SECRET_VALUE})`;
 
 /** What JSON may hold with no quotes around it. */
 const BARE_JSON = /^(?:-?\d[\d.eE+-]*|true|false|null)$/;
@@ -133,26 +137,27 @@ const RULES: readonly Rule[] = [
     // The value of an `Authorization` header, and the word before it, which
     // is a scheme or the first part of the secret.
     pattern: new RegExp(
-      String.raw`(authorization((?:\\?["'])?)[ \t]*[:=][ \t]*((?:\\?["'])?))([A-Za-z][\w-]*[ \t]+)?(${SECRET_VALUE})`,
+      String.raw`(authorization((?:\\?["'])?)${BLANK}*[:=]${BLANK}*((?:\\?["'])?))(?:([A-Za-z][\w-]*)${BLANK}+)?(${SECRET_VALUE})`,
       'gi',
     ),
     replace: ([whole, label, closing, opening, before, value]) => {
-      const plain =
-        isOrdinary(value) && (!before || isOrdinary(before.trimEnd()));
+      const plain = isOrdinary(value) && (!before || isOrdinary(before));
       return plain ? whole : `${label}${placeholder(closing, opening, value)}`;
     },
   },
   {
     // The value of a `Cookie` header goes whole: every pair names a session.
-    pattern:
-      /(cookie(?:\\?["'])?[ \t]*:[ \t]*(?:\\?["'])?)[^\s"'\\;=,{}[\]]{1,256}=[^\s"'\\;[\]]+(?:;[ \t]*[^\s"'\\;=[\]]+(?:=[^\s"'\\;[\]]*)?)*/gi,
+    pattern: new RegExp(
+      String.raw`(cookie(?:\\?["'])?${BLANK}*:${BLANK}*(?:\\?["'])?)[^\s"'\\;=,{}[\]]{1,256}=[^\s"'\\;[\]]+(?:;${BLANK}*[^\s"'\\;=[\]]+(?:=[^\s"'\\;[\]]*)?)*`,
+      'gi',
+    ),
     replace: (match) => `${match[1]}${SECRET}`,
   },
   {
     // What follows `Bearer` or `Basic`.
     pattern: new RegExp(
       wordStart(String.raw`\w`) +
-        String.raw`(bearer|basic)([ \t]+)(?!(?:bearer|basic)[ \t])([\w.~+/=\-]*[\w=])`,
+        String.raw`(bearer|basic)(${BLANK}+)(?!(?:bearer|basic)${BLANK})([\w.~+/=\-]*[\w=])`,
       'gi',
     ),
     replace: unlessOrdinary((match) => `${match[1]}${match[2]}${SECRET}`),

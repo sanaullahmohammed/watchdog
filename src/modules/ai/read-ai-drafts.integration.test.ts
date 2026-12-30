@@ -15,7 +15,7 @@ import {
 } from '@/shared/testing/fixtures';
 import { gql } from '@/shared/testing/graphql';
 import { postmortemContent } from '@/shared/testing/postmortem';
-import { joinOrganization, rowsOf } from '@/shared/testing/tenant';
+import { joinOrganization, rowsOfEach } from '@/shared/testing/tenant';
 
 /**
  * Story 7.9: listing the AI drafts and reading one, over REST and GraphQL.
@@ -25,7 +25,7 @@ import { joinOrganization, rowsOf } from '@/shared/testing/tenant';
 
 const WORDS = {
   list: "Lists the organization's AI drafts, the newest first: at most 50, or up to 100 with limit. The list does not hold their texts: read one draft to see what the AI wrote.",
-  one: 'Reads an AI draft again: what the AI wrote, and what became of it. The incident may have changed since the draft was written. Every member of the organization can read it.',
+  one: 'Reads an AI draft again: what the AI wrote, and what became of it. What the draft is about may have changed since it was written. Every member of the organization can read it.',
   id: 'The id of the AI draft.',
 };
 
@@ -40,14 +40,21 @@ const FILTER_FIELDS: Fields = {
 const DRAFT_FIELDS: Fields = {
   id: [WORDS.id, 'ID!'],
   kind: ['What the draft is for.', 'AiDraftKind!'],
-  incidentId: ['The incident that the draft was written for.', 'ID'],
+  incidentId: [
+    'The incident that the draft was written for. Null for a weekly digest, which covers a whole week.',
+    'ID',
+  ],
+  weekStart: [
+    'The Monday on which the week of a weekly digest begins, in UTC. Null for the other kinds.',
+    'String',
+  ],
   requestedByUserId: [
     'Who asked for the draft. Null once their account is deleted.',
     'ID',
   ],
   createdAt: ['When the draft was written.', 'String!'],
   acceptedAs: [
-    'What became of the draft. Null if nobody has accepted it. The person who approved it may have changed the text.',
+    'What became of the draft. Null if nobody has accepted it, and always null for a weekly digest, which is only read. The person who approved it may have changed the text.',
     'AiDraftAcceptance',
   ],
 };
@@ -71,15 +78,21 @@ const CONTENT_FIELDS: Fields = {
     'The drafted postmortem. Null if this is another kind of draft.',
     'PostmortemDraft',
   ],
+  weeklyDigest: [
+    'The weekly digest. Null if this is another kind of draft.',
+    'WeeklyDigestDraft',
+  ],
 };
 
 const LIST_SELECTION =
-  'id kind incidentId requestedByUserId createdAt acceptedAs { id approvedByUserId approvedAt }';
+  'id kind incidentId weekStart requestedByUserId createdAt acceptedAs { id approvedByUserId approvedAt }';
 const UPDATE_SELECTION =
   'id message status suggestedImpact { value rationale } suggestedServices { serviceId confidence rationale } caveats';
 const POSTMORTEM_SELECTION =
   'id summary impact timeline { incidentUpdateId at description } rootCause resolution followUps { title priority } caveats';
-const DETAIL_SELECTION = `${LIST_SELECTION} incidentUpdate { ${UPDATE_SELECTION} } postmortem { ${POSTMORTEM_SELECTION} }`;
+const DIGEST_SELECTION =
+  'id weekStart weekEnd summary highlights recommendedFollowUps { title rationale priority } incidents { incidentId title status impact startedAt resolvedAt } maintenance { maintenanceId title status scheduledStartAt scheduledEndAt } uptime { serviceId serviceName totalChecks failedChecks uptimeRatio } caveats';
+const DETAIL_SELECTION = `${LIST_SELECTION} incidentUpdate { ${UPDATE_SELECTION} } postmortem { ${POSTMORTEM_SELECTION} } weeklyDigest { ${DIGEST_SELECTION} }`;
 
 const SURFACES = ['rest', 'graphql'] as const;
 type Surface = (typeof SURFACES)[number];
@@ -118,7 +131,7 @@ async function state(who: Who) {
     'ai_settings',
   ];
   return {
-    rows: await Promise.all(tables.map((table) => rowsOf(who.orgId, table))),
+    rows: await rowsOfEach(who.orgId, tables),
     calls: await aiCounts(clock.day(), who),
   };
 }
@@ -279,6 +292,7 @@ async function addDraft(
     id: draftId,
     kind,
     incidentId,
+    weekStart: null,
     requestedByUserId: askedBy as string | null,
     createdAt: at(minute),
     acceptedAs: null as null | {
@@ -297,6 +311,7 @@ const detail = (item: Item, content: object) => ({
   incidentUpdate:
     item.kind === 'incident_update' ? { id: item.id, ...content } : null,
   postmortem: item.kind === 'postmortem' ? { id: item.id, ...content } : null,
+  weeklyDigest: null,
 });
 
 describe('the words of the reads', () => {
@@ -384,6 +399,7 @@ describe('the words of the reads', () => {
     for (const [field, path] of [
       ['incidentUpdate', '/api/v1/ai/incident-update-drafts'],
       ['postmortem', '/api/v1/ai/postmortem-drafts'],
+      ['weeklyDigest', '/api/v1/ai/weekly-digest-drafts'],
     ]) {
       const written = answerOf(paths[path].post, '201');
       const { properties, required } = draft.properties[field];
@@ -426,7 +442,7 @@ describe('the words of the reads', () => {
       type('AiDraftKind')
         .getValues()
         .map(({ name }) => name),
-      ['incident_update', 'postmortem'],
+      ['incident_update', 'postmortem', 'weekly_digest'],
     );
     const queries = schema.getQueryType()?.getFields() as unknown as Record<
       string,
@@ -529,7 +545,6 @@ describe('the list of the drafts', () => {
         [{ limit: 1.5 }, /limit/],
         [{ limit: 'ten' }, /limit/],
         [{ incidentId: 'not-a-uuid' }, /incidentId/],
-        [{ kind: 'weekly_digest' }, /kind/],
         [{ kind: 'unheard_of' }, /kind/],
       ] as const) {
         const reply = await list(surface, owner, filter);
@@ -569,6 +584,7 @@ describe('the list of the drafts', () => {
         'incidentId',
         'kind',
         'requestedByUserId',
+        'weekStart',
       ]);
     }
   });
@@ -660,12 +676,15 @@ describe('the order and the number of the drafts', () => {
   it('holds 50 drafts, or as many as limit says, up to 100', async () => {
     const owner = await newOperator();
     const incidentId = await declareIncident(app, owner.cookie);
-    const drafts = await Promise.all(
-      Array.from({ length: 101 }, (_, minute) =>
-        addDraft(owner.orgId, { incidentId, minute, askedBy: owner.userId }),
-      ),
-    );
-    const newest = drafts.map(({ id }) => id).reverse();
+    const newest: string[] = [];
+    for (let minute = 0; minute < 101; minute++) {
+      const { id } = await addDraft(owner.orgId, {
+        incidentId,
+        minute,
+        askedBy: owner.userId,
+      });
+      newest.unshift(id);
+    }
 
     for (const [surface, filter, count] of [
       ['rest', undefined, 50],
@@ -686,27 +705,90 @@ describe('the order and the number of the drafts', () => {
     }
   });
 
-  it('leaves a stored digest out, which takes no place and is not found', async () => {
+  it('holds a stored digest like any draft, also one over today’s limits', async () => {
     const owner = await newOperator();
     const incidentId = await declareIncident(app, owner.cookie);
-    const add = (minute: number) =>
-      addDraft(owner.orgId, { incidentId, minute, askedBy: owner.userId });
-    const older = await add(1);
-    const newer = await add(2);
-    const digest = await insertAiDraft(owner.orgId, {
+    const update = await addDraft(owner.orgId, {
+      incidentId,
+      minute: 1,
+      askedBy: owner.userId,
+    });
+    /** More of everything than a digest holds today. */
+    const content = {
+      weekStart: '2026-11-23',
+      weekEnd: '2026-11-29',
+      summary: 's'.repeat(4_001),
+      highlights: Array.from({ length: 11 }, (_, n) => `point ${n}`),
+      recommendedFollowUps: Array.from({ length: 11 }, (_, n) => ({
+        title: `do ${n}`,
+        rationale: 'r'.repeat(4_001),
+        priority: 'low',
+      })),
+      incidents: Array.from({ length: 51 }, () => ({
+        incidentId: randomUUID(),
+        title: 't'.repeat(201),
+        status: 'resolved',
+        impact: 'minor',
+        startedAt: at(1),
+        resolvedAt: at(2),
+      })),
+      maintenance: [
+        {
+          maintenanceId: randomUUID(),
+          title: 'Upgrade',
+          status: 'completed',
+          scheduledStartAt: at(1),
+          scheduledEndAt: at(2),
+        },
+      ],
+      uptime: [
+        {
+          serviceId: randomUUID(),
+          serviceName: 'Checkout',
+          totalChecks: 10_080,
+          failedChecks: 1,
+          uptimeRatio: 0.9999007936507937,
+        },
+      ],
+      caveats: [],
+    };
+    const id = await insertAiDraft(owner.orgId, {
       kind: 'weekly_digest',
       week_start: '2026-11-23',
+      content,
+      requested_by_user_id: owner.userId,
       created_at: at(9),
     });
+    const digest = {
+      id,
+      kind: 'weekly_digest',
+      incidentId: null,
+      weekStart: '2026-11-23',
+      requestedByUserId: owner.userId,
+      createdAt: at(9),
+      acceptedAs: null,
+    };
 
     for (const surface of SURFACES) {
-      assert.deepEqual(answered(await list(surface, owner)), [newer, older]);
-      assert.deepEqual(answered(await list(surface, owner, { limit: 1 })), [
-        newer,
-      ]);
-      const reply = await one(surface, owner, digest);
-      assert.equal(reply.error, `AI draft ${digest} not found`);
-      assert.equal(reply.status, 404);
+      for (const [filter, expected] of [
+        [undefined, [digest, update]],
+        [{ limit: 1 }, [digest]],
+        [{ kind: 'weekly_digest' }, [digest]],
+        [{ kind: 'incident_update' }, [update]],
+        [{ incidentId }, [update]],
+      ] as const) {
+        assert.deepEqual(
+          answered(await list(surface, owner, filter)),
+          expected,
+          JSON.stringify(filter),
+        );
+      }
+      assert.deepEqual(answered(await one(surface, owner, id)), {
+        ...digest,
+        incidentUpdate: null,
+        postmortem: null,
+        weeklyDigest: { id, ...content },
+      });
     }
   });
 });
