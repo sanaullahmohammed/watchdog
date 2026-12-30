@@ -500,7 +500,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-4-draft-an-incident-update.md`
   summary: The table `ai_drafts` accepts any day as `week_start`, although DOMAIN calls it "the Monday a digest's week begins".
   evidence: Review Triage Log #5 of that spec. The two `CHECK`s name the kinds and tie each to its keys, and no more. Nothing writes a digest before story 7.12.
-  target: Story 7.12, which writes the first digest: store Mondays only, with a test, and decide whether the table should refuse any other day.
+  target: Story 7.12, which writes the first digest: store Mondays only, with a test, and decide whether the table should refuse any other day. RESOLVED by story 7.12: every week comes from `src/modules/ai/domain/digest-week.ts`, which knows only Mondays, and its spec and the suite of the digest check that. The table still accepts any day, because only WatchDog writes there.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-5-suggest-the-impact-and-the-affected-services.md`
   summary: Nothing tells a person that `PATCH /api/v1/incidents/:id` and `updateIncident` replace the whole list of affected services. Someone who follows a suggested service by sending only that one removes all the others.
   evidence: Review Triage Log #5 of that spec. `replaceAffectedServices` in `src/modules/incident/database/incident.repository.ts` deletes what the list leaves out, and neither the route's description nor the SDL says so. Pre-existing; the suggestions of story 7.5 make the mistake more likely.
@@ -544,7 +544,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-9-read-ai-drafts-again.md`
   summary: The reads of AI drafts leave a weekly digest out: it is not in the list and answers 404 by id.
   evidence: Story 7.9 knows the kinds `incident_update` and `postmortem`. For a digest the reads need its kind in `AI_DRAFT_KINDS`, its content as a field of its own in one draft, and new words for `incidentId` and `requestedByUserId`, which a digest may leave null.
-  target: Story 7.12.
+  target: Story 7.12. RESOLVED by story 7.12: the list, its filter and the read by id know `weekly_digest`, both have `weekStart`, and one draft has `weeklyDigest`. The words of `requestedByUserId` stay: a member asks for every digest there is so far.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-9-read-ai-drafts-again.md`
   summary: The list of AI drafts ends at the 100 newest and has no second page. An older draft is found through its incident, unless that has more than 100 newer ones of the same kind.
   evidence: The epic asks for exactly this limit, and the owner approved it on 2026-12-30. With the default limits an organization gets at most 40 drafts a day.
@@ -572,4 +572,20 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-11-ask-about-incidents-and-maintenance.md`
   summary: The gate leaves a secret in a prompt when a tab stands between its label and the secret, as in `password:<tab>hunter`. It goes to the AI.
   evidence: Two of the story's reviewers. Reproduced on 2026-12-30, and older than that story. A prompt holds its data as JSON, where a tab is written as `\t`, while the rules in `src/modules/ai/domain/clean-prompt-text.ts` allow only a space or a real tab there. `password: hunter` is taken out. `password:<tab>hunter`, `token =<tab>Abc123def`, `cookie:<tab>sid=abc123` and `Bearer<tab>abc123DEF` are not. An email address, and a value that looks like a key by itself, are still taken out. This holds for every AI feature.
-  target: Story 7.12, which sends more stored texts through the gate.
+  target: Story 7.12, which sends more stored texts through the gate. RESOLVED by story 7.12: all ten places in `src/modules/ai/domain/clean-prompt-text.ts` that allow a space or a tab also allow a tab as JSON writes it, which its spec checks.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
+  summary: The words of `requestedByUserId` say "Null once their account is deleted", but a digest that the worker writes has no person from the start.
+  evidence: `AI_DRAFT_WORDS.requestedByUserId` in `src/modules/ai/dtos/ai-draft.response.dto.ts`, which Swagger and the SDL show. True of every draft until story 7.13.
+  target: Story 7.13, in words the owner approves.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
+  summary: Compose passes `MONITOR_ALLOWED_CIDRS`, `CHECK_RESULTS_RETENTION_DAYS`, `ROLLUP_RETENTION_DAYS` and `MONITOR_CHECK_CONCURRENCY` to nobody, although `.env.example` explains them.
+  evidence: `docker-compose.yml`, seen on 2026-12-30, and `.dockerignore` keeps `.env` out of the image. So under Compose every server uses the defaults, whatever its `.env` says. With a longer value there, such as `CHECK_RESULTS_RETENTION_DAYS=90`, the worker deletes data that its owner meant to keep.
+  target: Epic 8. Whoever passes the two retention settings has to warn that a shorter value deletes older days on the worker's first pass.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
+  summary: The gate leaves a secret in a prompt when a blank other than a space or a tab stands between its label and the secret, such as the no-break space of a web page, or when a tab stands inside a label of two words, as in `api<tab>key: abc123DEF`.
+  evidence: Two of the story's reviewers. Reproduced on 2026-12-30 with U+00A0, U+202F and U+2003 after `password:` and with U+00A0 after `Bearer`, and older than that story. `BLANK` in `src/modules/ai/domain/clean-prompt-text.ts` is a space or a tab, and a label of two words takes only a space, `_` or `-` between them. This holds for every AI feature. A value that looks like a key by itself is still taken out.
+  target: Story 7.13, which changes the gate anyway.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
+  summary: On a computer with many cores, `pnpm run test:integration` comes near the 100 connections of Postgres, so a few more suites can make it fail. And a suite whose `after` fails never ends, because it does not reach the lines that close its connections. Then the whole run waits for ever.
+  evidence: Seen twice on 2026-12-30 with 22 cores, where `node --test` runs 21 files side by side. They held or asked for 99 connections at once, five or six suites failed with `remaining connection slots are reserved`, and `incident-detail-read.integration.test.ts` never ended. An error put into its `after` does the same, one in its `before` alone does not. Story 7.12 made three suites read in turn. The run passes since then, but still came to 97. With 14 files side by side it came to 45 and took no longer. CI has few cores, and it never failed there.
+  target: Story 7.13, which adds suites that start workers.

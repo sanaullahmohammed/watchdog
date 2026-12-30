@@ -13,7 +13,8 @@ export const checkResultsEnvProperties = {
   }),
   /**
    * Daily uptime rollups older than this many days are pruned by each
-   * refresh. Longer than raw results on purpose (DOMAIN, partitioning).
+   * refresh. Longer than raw results on purpose (DOMAIN, partitioning). The api
+   * reads it too, for the weeks that can still get a complete digest.
    */
   ROLLUP_RETENTION_DAYS: Type.Integer({
     default: 400,

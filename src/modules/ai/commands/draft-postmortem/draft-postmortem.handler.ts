@@ -5,15 +5,13 @@ import {
 } from '@/modules/ai/domain/ai.errors';
 import { MAX_OUTPUT_TOKENS } from '@/modules/ai/domain/ai-call-size';
 import type { PostmortemDraft } from '@/modules/ai/domain/ai-draft.types';
+import { keptFollowUps } from '@/modules/ai/domain/answer-parts';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import { MAX_POSTMORTEM_FOLLOW_UPS } from '@/shared/domain/postmortem-content';
 import { aiPostmortemDraftedEvent } from '@/shared/events/ai.events';
 import { NotFoundException } from '@/shared/exceptions';
 import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
-import {
-  keptFollowUps,
-  keptTimeline,
-  postmortemAnswer,
-} from './draft-postmortem.answer';
+import { keptTimeline, postmortemAnswer } from './draft-postmortem.answer';
 import { buildPostmortemPrompt } from './draft-postmortem.prompt';
 import { draftPostmortemRequestDtoSchema } from './draft-postmortem.schema';
 
@@ -84,6 +82,9 @@ export default function makeDraftPostmortem({
       );
       const { followUps, caveats: aboutFollowUps } = keptFollowUps(
         answer.value.followUps,
+        ['title'],
+        MAX_POSTMORTEM_FOLLOW_UPS,
+        'a postmortem',
       );
       const draft: PostmortemDraft = {
         summary,

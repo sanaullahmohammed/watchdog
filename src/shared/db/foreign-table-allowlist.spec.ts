@@ -74,7 +74,9 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
   // of the drafts look up what one became: an entry or a version of the
   // postmortem (story 7.9). A question about uptime reads the services it
   // names and their daily counts (story 7.10), and one about incidents or
-  // maintenance those records and the services they affect (story 7.11).
+  // maintenance those records and the services they affect (story 7.11). A
+  // weekly digest reads the incidents, windows and daily counts of its week,
+  // and in `uptime_rollup_progress` whether they are all counted (story 7.12).
   ai: [
     'incidents',
     'incident_updates',
@@ -84,6 +86,7 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
     'check_results',
     'postmortems',
     'uptime_rollups',
+    'uptime_rollup_progress',
     'maintenance',
     'maintenance_services',
   ],

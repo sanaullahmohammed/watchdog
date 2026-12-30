@@ -1,17 +1,18 @@
 import { type Static, Type } from 'typebox';
+import {
+  fieldsOf,
+  listOf,
+  requiredText,
+  usableText,
+} from '@/modules/ai/domain/answer-parts';
 import { caveatFor, storable } from '@/modules/ai/domain/draft-parts';
 import type { StructuredOutputSchema } from '@/modules/ai/domain/llm-provider.port';
 import {
   FOLLOW_UP_PRIORITIES,
-  MAX_POSTMORTEM_FOLLOW_UPS,
   MAX_POSTMORTEM_TIMELINE_LINES,
   type PostmortemContent,
-  postmortemTextShape,
 } from '@/shared/domain/postmortem-content';
-import {
-  assertMatchesSchema,
-  validatorFor,
-} from '@/shared/validation/typebox-guard';
+import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
 
 /** What makes an answer usable. */
 const textsShape = Type.Object({
@@ -47,22 +48,6 @@ export interface PostmortemAnswer
   followUps: unknown[];
 }
 
-/** The text as a postmortem holds it, or null where it holds none like it. */
-function usableText(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const text = storable(value);
-  return validatorFor(postmortemTextShape)(text) ? text : null;
-}
-
-function requiredText(value: string): string {
-  const text = usableText(value);
-  if (!text) throw new Error('A drafted text is blank or too long');
-  return text;
-}
-
-const listOf = (value: unknown): unknown[] =>
-  Array.isArray(value) ? value : [];
-
 export const postmortemAnswer: StructuredOutputSchema<PostmortemAnswer> = {
   name: 'postmortem_draft',
   schema: answerShape,
@@ -84,9 +69,6 @@ export const postmortemAnswer: StructuredOutputSchema<PostmortemAnswer> = {
     };
   },
 };
-
-/** The fields of one line or follow-up, whatever the AI wrote in its place. */
-const fieldsOf = (value: unknown) => (value ?? {}) as Record<string, unknown>;
 
 /**
  * The first lines of the answer that name an entry of the request and have a
@@ -124,38 +106,6 @@ export function keptTimeline(
         tooMany,
         `The last line of the drafted timeline was left out, because a postmortem holds at most ${MAX_POSTMORTEM_TIMELINE_LINES}.`,
         `The last ${tooMany} lines of the drafted timeline were left out, because a postmortem holds at most ${MAX_POSTMORTEM_TIMELINE_LINES}.`,
-      ),
-    ],
-  };
-}
-
-/** The first follow-ups of the answer with a text and a known priority. */
-export function keptFollowUps(followUps: readonly unknown[]): {
-  followUps: PostmortemContent['followUps'];
-  caveats: string[];
-} {
-  const usable = followUps.map(fieldsOf).flatMap((one) => {
-    const title = usableText(one.title);
-    const priority = FOLLOW_UP_PRIORITIES.find(
-      (known) => known === one.priority,
-    );
-    return title && priority ? [{ title, priority }] : [];
-  });
-  const kept = usable.slice(0, MAX_POSTMORTEM_FOLLOW_UPS);
-  const unusable = followUps.length - usable.length;
-  const tooMany = usable.length - kept.length;
-  return {
-    followUps: kept,
-    caveats: [
-      ...caveatFor(
-        unusable,
-        '1 drafted follow-up was left out, because it had no usable text or no known priority.',
-        `${unusable} drafted follow-ups were left out, because they had no usable text or no known priority.`,
-      ),
-      ...caveatFor(
-        tooMany,
-        `The last drafted follow-up was left out, because a postmortem holds at most ${MAX_POSTMORTEM_FOLLOW_UPS}.`,
-        `The last ${tooMany} drafted follow-ups were left out, because a postmortem holds at most ${MAX_POSTMORTEM_FOLLOW_UPS}.`,
       ),
     ],
   };

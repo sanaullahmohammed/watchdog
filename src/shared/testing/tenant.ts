@@ -127,3 +127,13 @@ export const rowsOf = async (orgId: string, table: string) => [
     ({ sql: tx }) => tx`select * from ${tx(table)} t order by t::text`,
   )),
 ];
+
+/**
+ * The same of several tables, one after the other: a pool keeps every
+ * connection it has opened, and all suites share the 100 of Postgres.
+ */
+export async function rowsOfEach(orgId: string, tables: readonly string[]) {
+  const rows: Awaited<ReturnType<typeof rowsOf>>[] = [];
+  for (const table of tables) rows.push(await rowsOf(orgId, table));
+  return rows;
+}

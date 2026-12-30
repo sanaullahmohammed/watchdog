@@ -6,22 +6,27 @@ import {
 } from '@/modules/ai/domain/ai-draft.types';
 import { incidentUpdateDraftResponseDtoSchema } from './incident-update-draft.response.dto';
 import { postmortemDraftResponseDtoSchema } from './postmortem-draft.response.dto';
+import { weeklyDigestDraftResponseDtoSchema } from './weekly-digest-draft.response.dto';
 
 /** The words of the answers' fields, for Swagger and the SDL. */
 export const AI_DRAFT_WORDS = {
   kind: 'What the draft is for.',
-  incidentId: 'The incident that the draft was written for.',
+  incidentId:
+    'The incident that the draft was written for. Null for a weekly digest, which covers a whole week.',
+  weekStart:
+    'The Monday on which the week of a weekly digest begins, in UTC. Null for the other kinds.',
   requestedByUserId:
     'Who asked for the draft. Null once their account is deleted.',
   createdAt: 'When the draft was written.',
   acceptedAs:
-    'What became of the draft. Null if nobody has accepted it. The person who approved it may have changed the text.',
+    'What became of the draft. Null if nobody has accepted it, and always null for a weekly digest, which is only read. The person who approved it may have changed the text.',
   acceptedId:
     'The id of the timeline entry, or of the version of the postmortem, that the draft became. The postmortem may have a newer version by now.',
   approvedByUserId: 'Who approved it. Null once their account is deleted.',
   approvedAt: 'When it was approved.',
   incidentUpdate: 'The drafted update. Null if this is another kind of draft.',
   postmortem: 'The drafted postmortem. Null if this is another kind of draft.',
+  weeklyDigest: 'The weekly digest. Null if this is another kind of draft.',
 };
 
 export const aiDraftResponseDtoSchema = Type.Object({
@@ -32,9 +37,11 @@ export const aiDraftResponseDtoSchema = Type.Object({
       description: AI_DRAFT_WORDS.kind,
     }),
   ),
-  // Never null for today's kinds, but a digest (story 7.12) has no incident.
   incidentId: Type.Union([Type.String({ format: 'uuid' }), Type.Null()], {
     description: AI_DRAFT_WORDS.incidentId,
+  }),
+  weekStart: Type.Union([Type.String({ format: 'date' }), Type.Null()], {
+    description: AI_DRAFT_WORDS.weekStart,
   }),
   requestedByUserId: Type.Union([Type.String(), Type.Null()], {
     description: AI_DRAFT_WORDS.requestedByUserId,
@@ -89,6 +96,10 @@ export const aiDraftDetailResponseDtoSchema = Type.Object({
   postmortem: contentOrNull(
     postmortemDraftResponseDtoSchema,
     AI_DRAFT_WORDS.postmortem,
+  ),
+  weeklyDigest: contentOrNull(
+    weeklyDigestDraftResponseDtoSchema,
+    AI_DRAFT_WORDS.weeklyDigest,
   ),
 });
 

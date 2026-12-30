@@ -8,12 +8,14 @@ import type {
 } from '@/modules/ai/dtos/ai-draft.response.dto';
 import { toIncidentUpdateDraftResponse } from '@/modules/ai/dtos/incident-update-draft.present';
 import { toPostmortemDraftResponse } from '@/modules/ai/dtos/postmortem-draft.present';
+import { toWeeklyDigestDraftResponse } from '@/modules/ai/dtos/weekly-digest-draft.present';
 
 /** One presenter for both surfaces. */
 export function toAiDraftResponse({
   id,
   kind,
   incidentId,
+  weekStart,
   requestedByUserId,
   createdAt,
   acceptedAs,
@@ -22,6 +24,7 @@ export function toAiDraftResponse({
     id,
     kind,
     incidentId,
+    weekStart,
     requestedByUserId,
     createdAt: createdAt.toISOString(),
     acceptedAs: acceptedAs && {
@@ -44,6 +47,10 @@ export function toAiDraftDetailResponse(
     postmortem:
       draft.kind === 'postmortem'
         ? toPostmortemDraftResponse({ id, draft: draft.content })
+        : null,
+    weeklyDigest:
+      draft.kind === 'weekly_digest'
+        ? toWeeklyDigestDraftResponse({ id, draft: draft.content })
         : null,
   };
 }

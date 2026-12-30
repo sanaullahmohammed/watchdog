@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import {
-  keptFollowUps,
-  keptTimeline,
-  postmortemAnswer,
-} from './draft-postmortem.answer';
+import { keptFollowUps } from '@/modules/ai/domain/answer-parts';
+import { keptTimeline, postmortemAnswer } from './draft-postmortem.answer';
 
 /** Story 7.7: which of the AI's answers are used, and what is kept of one. */
 
@@ -193,9 +190,12 @@ describe('the timeline of a draft', () => {
 });
 
 describe('the follow-ups of a draft', () => {
+  const keptOfPostmortem = (followUps: unknown[]) =>
+    keptFollowUps(followUps, ['title'], 20, 'a postmortem');
+
   it('have a usable title and a known priority, and nothing else', () => {
     assert.deepEqual(
-      keptFollowUps([
+      keptOfPostmortem([
         ...USABLE.map(([title]) => ({ title, priority: 'low', done: true })),
         { title: 'b', priority: 'high' },
         { title: 'a', priority: 'medium' },
@@ -221,13 +221,13 @@ describe('the follow-ups of a draft', () => {
       null,
       'Add a test',
     ];
-    assert.deepEqual(keptFollowUps(unusable), {
+    assert.deepEqual(keptOfPostmortem(unusable), {
       followUps: [],
       caveats: [
         '14 drafted follow-ups were left out, because they had no usable text or no known priority.',
       ],
     });
-    assert.deepEqual(keptFollowUps([null]).caveats, [
+    assert.deepEqual(keptOfPostmortem([null]).caveats, [
       '1 drafted follow-up was left out, because it had no usable text or no known priority.',
     ]);
   });
@@ -235,17 +235,17 @@ describe('the follow-ups of a draft', () => {
   it('are the first 20 of the answer', () => {
     const many = (length: number) =>
       Array.from({ length }, (_, i) => ({ title: `do ${i}`, priority: 'low' }));
-    assert.deepEqual(keptFollowUps(many(20)), {
+    assert.deepEqual(keptOfPostmortem(many(20)), {
       followUps: many(20),
       caveats: [],
     });
-    assert.deepEqual(keptFollowUps(many(21)), {
+    assert.deepEqual(keptOfPostmortem(many(21)), {
       followUps: many(20),
       caveats: [
         'The last drafted follow-up was left out, because a postmortem holds at most 20.',
       ],
     });
-    assert.deepEqual(keptFollowUps([null, ...many(25)]), {
+    assert.deepEqual(keptOfPostmortem([null, ...many(25)]), {
       followUps: many(20),
       caveats: [
         '1 drafted follow-up was left out, because it had no usable text or no known priority.',

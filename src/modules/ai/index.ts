@@ -7,6 +7,7 @@ import type incidentContextRepository from '@/modules/ai/database/incident-conte
 import type incidentSearchRepository from '@/modules/ai/database/incident-search.repository';
 import type maintenanceSearchRepository from '@/modules/ai/database/maintenance-search.repository';
 import type uptimeSearchRepository from '@/modules/ai/database/uptime-search.repository';
+import type weekHistoryRepository from '@/modules/ai/database/week-history.repository';
 import type aiSettingsDomain from '@/modules/ai/domain/ai-settings.domain';
 import type { LlmProviderPort } from '@/modules/ai/domain/llm-provider.port';
 import { actionCreatorFactory } from '@/shared/cqrs/action-creator';
@@ -27,6 +28,7 @@ declare global {
     uptimeSearchRepository: ReturnType<typeof uptimeSearchRepository>;
     incidentSearchRepository: ReturnType<typeof incidentSearchRepository>;
     maintenanceSearchRepository: ReturnType<typeof maintenanceSearchRepository>;
+    weekHistoryRepository: ReturnType<typeof weekHistoryRepository>;
     /** The only caller of `llmProvider` (story 7.3). */
     aiCallGateService: ReturnType<typeof aiCallGateService>;
     aiDraftStoreService: ReturnType<typeof aiDraftStoreService>;

@@ -11,6 +11,8 @@ const FIELDS = `"${AI_DRAFT_ID_WORDS}"
     kind: AiDraftKind!
     "${WORDS.incidentId}"
     incidentId: ID
+    "${WORDS.weekStart}"
+    weekStart: String
     "${WORDS.requestedByUserId}"
     requestedByUserId: ID
     "${WORDS.createdAt}"
@@ -40,6 +42,8 @@ const aiDraftSchema = `
     incidentUpdate: IncidentUpdateDraft
     "${WORDS.postmortem}"
     postmortem: PostmortemDraft
+    "${WORDS.weeklyDigest}"
+    weeklyDigest: WeeklyDigestDraft
   }
 `;
 

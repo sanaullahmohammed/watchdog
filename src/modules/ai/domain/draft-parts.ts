@@ -65,6 +65,33 @@ export function fitLists<TItem, TEntry>(
   };
 }
 
+/**
+ * The rows of several lists that fit into `room`, taken in turn: the first of
+ * each list, then the second of each. A list ends at its first row that does
+ * not fit, and the others go on.
+ */
+export function fitInTurn(
+  lists: readonly (readonly object[])[],
+  room: number,
+): object[][] {
+  const kept = lists.map((): object[] => []);
+  const open = new Set(lists.keys());
+  let left = room;
+  for (let row = 0; open.size > 0; row += 1) {
+    for (const list of open) {
+      const item = lists[list][row];
+      const size = item && itemBytes(item);
+      if (item && size <= left) {
+        kept[list].push(item);
+        left -= size;
+      } else {
+        open.delete(list);
+      }
+    }
+  }
+  return kept;
+}
+
 export const compareText = (a: string, b: string) =>
   a < b ? -1 : a > b ? 1 : 0;
 
