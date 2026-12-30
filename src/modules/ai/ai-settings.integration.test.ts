@@ -10,7 +10,11 @@ import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import { type GraphqlResult, gql } from '@/shared/testing/graphql';
 import { FakeLlmProvider } from '@/shared/testing/llm';
 import { holdTransaction, waitUntilBlockedBy } from '@/shared/testing/locks';
-import { addMember, signUpWithOrg, TEST_ORIGIN } from '@/shared/testing/tenant';
+import {
+  joinOrganization,
+  signUpWithOrg,
+  TEST_ORIGIN,
+} from '@/shared/testing/tenant';
 
 const tag = `aiset-${randomBytes(4).toString('hex')}`;
 const FIELDS =
@@ -191,24 +195,9 @@ async function newOperator(label: string): Promise<Operator> {
   return operator;
 }
 
-async function activate(
-  appInstance: FastifyInstance,
-  cookie: string,
-  orgId: string,
-) {
-  const response = await appInstance.inject({
-    method: 'POST',
-    url: '/api/auth/organization/set-active',
-    headers: { cookie, origin: TEST_ORIGIN },
-    payload: { organizationId: orgId },
-  });
-  assert.equal(response.statusCode, 200, response.body);
-}
-
 async function secondMember(owner: Operator, label: string): Promise<Operator> {
   const member = await newOperator(label);
-  await addMember(app, owner, { cookie: member.cookie, email: member.email });
-  await activate(app, member.cookie, owner.orgId);
+  await joinOrganization(app, owner, member);
   return member;
 }
 
