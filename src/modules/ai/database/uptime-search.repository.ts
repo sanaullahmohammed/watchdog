@@ -1,26 +1,37 @@
 import type { UptimeRow } from '@/modules/ai/domain/nl-query-answer';
+import {
+  type FoundService,
+  WHITE_SPACE,
+} from '@/modules/ai/domain/nl-query-intent';
 import type { TenantTransaction } from '@/shared/db/tenant-transaction';
 
 /**
- * What a question about uptime reads: the services of `service` and the daily
- * counts of `monitoring`. Tenant-scoped by RLS.
+ * What a question reads about services, and for uptime the daily counts of
+ * `monitoring`. Tenant-scoped by RLS.
  */
 export default function uptimeSearchRepository() {
   return {
     /**
      * For each name, the services whose name or slug holds it, archived ones
-     * too. `strpos`, so that every character is taken as it is.
+     * too, by name and then by `id`. `strpos`, so that every character is taken
+     * as it is. A stored name is compared in the form of the asked ones: with
+     * single spaces, and each accent part of its letter.
      */
     async findByNames(
       tx: TenantTransaction,
       names: readonly string[],
-    ): Promise<{ asked: string; id: string }[]> {
-      return tx.sql<{ asked: string; id: string }[]>`
-        select n.name as asked, s.id
+    ): Promise<(FoundService & { asked: string })[]> {
+      return tx.sql<(FoundService & { asked: string })[]>`
+        select n.name as asked, s.id, s.name,
+          s.archived_at is not null as archived
         from unnest(${names as string[]}::text[]) as n(name)
         join services s
-          on strpos(lower(s.name), lower(n.name)) > 0
+          on strpos(
+            lower(normalize(regexp_replace(s.name, ${WHITE_SPACE}, ' ', 'g'), NFC)),
+            lower(n.name)
+          ) > 0
           or strpos(s.slug, lower(n.name)) > 0
+        order by s.name, s.id
       `;
     },
 

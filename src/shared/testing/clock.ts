@@ -23,6 +23,8 @@ export function testClock() {
     days,
     /** Another time of the same day, as `23:59:30.000`. */
     at: (time: string) => set(Date.parse(`${day()}T${time}Z`)),
+    /** Noon of a day that the test names. The test takes a random year for it. */
+    on: (named: string) => set(Date.parse(`${named}T12:00:00Z`)),
     /** The same time on the next day. */
     nextDay: () => set(now.getTime() + 86_400_000),
   };

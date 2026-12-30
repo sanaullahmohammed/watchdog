@@ -2,11 +2,16 @@ import { aiActionCreator } from '@/modules/ai';
 import { MAX_OUTPUT_TOKENS } from '@/modules/ai/domain/ai-call-size';
 import {
   type NlQueryAnswer,
+  type RecordRow,
+  type SearchPeriod,
   searchPeriod,
+  type UptimeRow,
   writeAnswer,
 } from '@/modules/ai/domain/nl-query-answer';
 import {
+  type FoundService,
   foundByNames,
+  type NlQueryIntent,
   namesInQuestion,
   nameTries,
   nlQueryIntent,
@@ -28,20 +33,34 @@ export const answerQuestionCommand = aiActionCreator<{
   question: string;
 }>('question.answer');
 
+/** What was found. Each list is empty where nothing was looked up. */
+interface Found {
+  rows: UptimeRow[];
+  records: RecordRow[];
+  services: FoundService[];
+  unmatched: string[];
+}
+
+const NOTHING: Found = { rows: [], records: [], services: [], unmatched: [] };
+
 export default function makeAnswerQuestion({
   uptimeSearchRepository,
+  incidentSearchRepository,
+  maintenanceSearchRepository,
   aiCallGateService,
   clock,
   commandBus,
   eventBus,
 }: Dependencies) {
-  /** Without names, the search is about every live service. */
+  /** Without names, the search is about everything of its kind. */
   async function search(
     tx: TenantTransaction,
-    names: string[],
-    period: { from: string; to: string },
-  ) {
-    const { ids, unmatched } =
+    intent: NlQueryIntent,
+    today: string,
+    period: SearchPeriod,
+  ): Promise<Found> {
+    const names = intent.services;
+    const { services, unmatched } =
       names.length > 0
         ? foundByNames(
             names,
@@ -50,9 +69,31 @@ export default function makeAnswerQuestion({
               names.flatMap(nameTries),
             ),
           )
-        : { ids: null, unmatched: [] };
-    const rows = await uptimeSearchRepository.uptime(tx, { ...period, ids });
-    return { rows, unmatched };
+        : NOTHING;
+    const ids = names.length > 0 ? services.map(({ id }) => id) : null;
+    const found = { ...NOTHING, services, unmatched };
+
+    if (intent.kind === 'uptime') {
+      const rows = await uptimeSearchRepository.uptime(tx, { ...period, ids });
+      return { ...found, rows };
+    }
+    // Names that found no service are not a search through everything.
+    if (ids?.length === 0) return found;
+    const records =
+      intent.kind === 'incidents'
+        ? await incidentSearchRepository.find(tx, {
+            ...period,
+            ids,
+            statuses: intent.incidentStatuses,
+            impacts: intent.impacts,
+          })
+        : await maintenanceSearchRepository.find(tx, {
+            ...period,
+            today,
+            ids,
+            statuses: intent.maintenanceStatuses,
+          });
+    return { ...found, records };
   }
 
   return {
@@ -74,26 +115,30 @@ export default function makeAnswerQuestion({
         output: nlQueryIntent,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
       });
-      const { names, leftOut } = namesInQuestion(question, value.services);
+      const { names, leftOut, hidden } = namesInQuestion(
+        question,
+        value.services,
+      );
       const intent = { ...value, services: names };
       const period = searchPeriod(today, intent);
 
-      // Where all names were left out, the answer is not about all services.
+      // Where all names were left out, the answer is not about everything.
       const isSearched =
-        intent.kind === 'uptime' &&
+        intent.kind !== 'unsupported' &&
         period.from <= period.to &&
-        (names.length > 0 || !leftOut);
+        (names.length > 0 || !(leftOut || hidden));
       const found = isSearched
         ? await withTenantTransaction(
             orgId,
-            (tx) => search(tx, names, period),
+            (tx) => search(tx, intent, today, period),
             { isolation: 'repeatable read', readOnly: true },
           )
-        : { rows: [], unmatched: [] };
+        : NOTHING;
 
       const written = writeAnswer({
         intent,
         leftOut,
+        hidden,
         today,
         period,
         ...found,

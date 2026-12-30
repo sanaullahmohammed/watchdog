@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { createDraftFromMonitorCommand } from '@/modules/incident/commands/create-draft-from-monitor/create-draft-from-monitor.handler';
 import { transitionDueMaintenanceCommand } from '@/modules/maintenance/commands/transition-due-maintenance/transition-due-maintenance.handler';
@@ -13,6 +13,7 @@ import { withTenantTransaction } from '@/shared/db/tenant-transaction';
 import type {
   IncidentImpact,
   IncidentStatus,
+  MaintenanceStatus,
   UptimeDayStatus,
 } from '@/shared/domain/status-inputs';
 import { TEST_ORIGIN } from '@/shared/testing/tenant';
@@ -309,6 +310,113 @@ export async function insertDraftIncident(
     `,
   );
   return row.id;
+}
+
+/**
+ * Incidents stored directly, in one transaction, for what no operation sets: an
+ * id, a start and an end. Each has one timeline entry for each of `entries`, by
+ * default the `investigating` that confirms it, and its services get its impact
+ * unless `serviceImpact` says another. Returns their ids.
+ */
+export async function insertIncidents(
+  orgId: string,
+  incidents: {
+    id?: string;
+    title: string;
+    /** Without one, `resolved` with an end and `investigating` without. */
+    status?: IncidentStatus;
+    impact?: IncidentImpact;
+    startedAt: string;
+    resolvedAt?: string;
+    serviceIds?: string[];
+    serviceImpact?: IncidentImpact;
+    entries?: IncidentStatus[];
+  }[],
+): Promise<string[]> {
+  const rows = incidents.map((one) => ({ id: randomUUID(), ...one }));
+  await withTenantTransaction(orgId, async ({ sql: tx }) => {
+    await tx`
+      insert into incidents ${tx(
+        rows.map((one) => ({
+          id: one.id,
+          org_id: orgId,
+          title: one.title,
+          status: one.status ?? (one.resolvedAt ? 'resolved' : 'investigating'),
+          impact: one.impact ?? 'minor',
+          started_at: one.startedAt,
+          resolved_at: one.resolvedAt ?? null,
+        })),
+      )}
+    `;
+    const entries = rows.flatMap((one) =>
+      (one.entries ?? ['investigating']).map((status) => ({
+        org_id: orgId,
+        incident_id: one.id,
+        status,
+        message: 'Stored by a test.',
+      })),
+    );
+    await tx`insert into incident_updates ${tx(entries)}`;
+    const impacts = rows.flatMap((one) =>
+      (one.serviceIds ?? []).map((serviceId) => ({
+        org_id: orgId,
+        incident_id: one.id,
+        service_id: serviceId,
+        impact: one.serviceImpact ?? one.impact ?? 'minor',
+      })),
+    );
+    if (impacts.length > 0) {
+      await tx`insert into incident_service_impacts ${tx(impacts)}`;
+    }
+  });
+  return rows.map(({ id }) => id);
+}
+
+/**
+ * Maintenance windows stored directly, in one transaction, with an id, a status
+ * and, for one that was done, its real times. Returns their ids.
+ */
+export async function insertWindows(
+  orgId: string,
+  windows: {
+    id?: string;
+    title: string;
+    status?: MaintenanceStatus;
+    start: string;
+    end: string;
+    startedAt?: string;
+    completedAt?: string;
+    serviceIds?: string[];
+  }[],
+): Promise<string[]> {
+  const rows = windows.map((one) => ({ id: randomUUID(), ...one }));
+  await withTenantTransaction(orgId, async ({ sql: tx }) => {
+    await tx`
+      insert into maintenance ${tx(
+        rows.map((one) => ({
+          id: one.id,
+          org_id: orgId,
+          title: one.title,
+          status: one.status ?? 'scheduled',
+          scheduled_start_at: one.start,
+          scheduled_end_at: one.end,
+          started_at: one.startedAt ?? null,
+          completed_at: one.completedAt ?? null,
+        })),
+      )}
+    `;
+    const services = rows.flatMap((one) =>
+      (one.serviceIds ?? []).map((serviceId) => ({
+        org_id: orgId,
+        maintenance_id: one.id,
+        service_id: serviceId,
+      })),
+    );
+    if (services.length > 0) {
+      await tx`insert into maintenance_services ${tx(services)}`;
+    }
+  });
+  return rows.map(({ id }) => id);
 }
 
 /**

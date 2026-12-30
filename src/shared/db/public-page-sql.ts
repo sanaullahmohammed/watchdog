@@ -7,8 +7,8 @@ import { ACTIVE_INCIDENT_STATUSES } from '@/shared/domain/status-inputs';
  * `publishable` in `src/shared/domain/public-page.ts`, decides from each
  * item's `AffectedService.visible` which incidents and windows are listed;
  * these fragments are how a query computes the inputs that rule trusts. The
- * public page, the notification pass, the Atom feed and the drafts of the `ai`
- * module read through them, so none keeps a copy (ARCHITECTURE 5.6).
+ * public page, the notification pass, the Atom feed and the `ai` module's
+ * drafts and answers read through them, so none keeps a copy (ARCHITECTURE 5.6).
  * `src/shared/domain/public-rule-copies.spec.ts` fails on an `is_public` in
  * module SQL outside the `service` module.
  *
@@ -91,4 +91,25 @@ export function confirmedIncident(
       and ${entry}.org_id = ${incident}.org_id
       and ${entry}.status in ${tx.sql(ACTIVE_INCIDENT_STATUSES)}
   )`;
+}
+
+/**
+ * The same rule as `confirmedIncident`, for a search through all incidents:
+ * the confirmed ones are collected once, and each incident is looked up among
+ * them. `is true` keeps Postgres from making a join of it. `distinct` lets it
+ * expect one row for each incident and not one for each entry: where it expects
+ * too many, it reads the whole collection again for every incident. Every other
+ * form that was tried took seconds when Postgres knew too little about the
+ * tables, or when there were many incidents.
+ */
+export function confirmedIncidentInSearch(
+  tx: TenantTransaction,
+  alias: string,
+): PendingQuery<Row[]> {
+  const incident = aliasFor(tx, alias);
+  const entry = tx.sql(RESERVED_ALIAS);
+  return tx.sql`((${incident}.id in (
+    select distinct ${entry}.incident_id from incident_updates ${entry}
+    where ${entry}.status in ${tx.sql(ACTIVE_INCIDENT_STATUSES)}
+  )) is true)`;
 }

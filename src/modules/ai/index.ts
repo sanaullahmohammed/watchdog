@@ -4,6 +4,8 @@ import type aiDraftRepository from '@/modules/ai/database/ai-draft.repository';
 import type aiSettingsRepository from '@/modules/ai/database/ai-settings.repository';
 import type aiUsageRepository from '@/modules/ai/database/ai-usage.repository';
 import type incidentContextRepository from '@/modules/ai/database/incident-context.repository';
+import type incidentSearchRepository from '@/modules/ai/database/incident-search.repository';
+import type maintenanceSearchRepository from '@/modules/ai/database/maintenance-search.repository';
 import type uptimeSearchRepository from '@/modules/ai/database/uptime-search.repository';
 import type aiSettingsDomain from '@/modules/ai/domain/ai-settings.domain';
 import type { LlmProviderPort } from '@/modules/ai/domain/llm-provider.port';
@@ -23,6 +25,8 @@ declare global {
     aiDraftRepository: ReturnType<typeof aiDraftRepository>;
     incidentContextRepository: ReturnType<typeof incidentContextRepository>;
     uptimeSearchRepository: ReturnType<typeof uptimeSearchRepository>;
+    incidentSearchRepository: ReturnType<typeof incidentSearchRepository>;
+    maintenanceSearchRepository: ReturnType<typeof maintenanceSearchRepository>;
     /** The only caller of `llmProvider` (story 7.3). */
     aiCallGateService: ReturnType<typeof aiCallGateService>;
     aiDraftStoreService: ReturnType<typeof aiDraftStoreService>;

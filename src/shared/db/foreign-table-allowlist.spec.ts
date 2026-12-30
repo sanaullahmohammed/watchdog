@@ -64,7 +64,8 @@ const OWNED: Readonly<Record<string, readonly string[]>> = {
  * interpolation. A module that interpolates `publicTimelineEntry` reads
  * `incident_updates` through it and must list that table here; one that
  * interpolates `visibleService` must list `services`, and one that
- * interpolates `confirmedIncident` must list `incident_updates`.
+ * interpolates `confirmedIncident` or `confirmedIncidentInSearch` must list
+ * `incident_updates`.
  */
 const FOREIGN: Readonly<Record<string, readonly string[]>> = {
   // What a draft is written from (stories 7.4, 7.5 and 7.7): the incident, its
@@ -72,7 +73,8 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
   // other live ones too, and their monitors with their failed checks. The reads
   // of the drafts look up what one became: an entry or a version of the
   // postmortem (story 7.9). A question about uptime reads the services it
-  // names and their daily counts (story 7.10).
+  // names and their daily counts (story 7.10), and one about incidents or
+  // maintenance those records and the services they affect (story 7.11).
   ai: [
     'incidents',
     'incident_updates',
@@ -82,6 +84,8 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
     'check_results',
     'postmortems',
     'uptime_rollups',
+    'maintenance',
+    'maintenance_services',
   ],
   // Posting and saving a postmortem read the AI draft that the text began as
   // (stories 7.6 and 7.8).
