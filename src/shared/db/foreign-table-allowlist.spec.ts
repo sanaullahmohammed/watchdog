@@ -71,7 +71,8 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
   // timeline entries, the services it affects, for an update the organization's
   // other live ones too, and their monitors with their failed checks. The reads
   // of the drafts look up what one became: an entry or a version of the
-  // postmortem (story 7.9).
+  // postmortem (story 7.9). A question about uptime reads the services it
+  // names and their daily counts (story 7.10).
   ai: [
     'incidents',
     'incident_updates',
@@ -80,6 +81,7 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
     'monitors',
     'check_results',
     'postmortems',
+    'uptime_rollups',
   ],
   // Posting and saving a postmortem read the AI draft that the text began as
   // (stories 7.6 and 7.8).

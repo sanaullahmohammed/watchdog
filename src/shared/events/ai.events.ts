@@ -16,3 +16,9 @@ export const aiPostmortemDraftedEvent = aiEventCreator<{
   orgId: string;
   incidentId: string;
 }>('postmortem_drafted');
+
+/** Who asked, and nothing of the question or the answer. */
+export const aiNlQueryAnsweredEvent = aiEventCreator<{
+  orgId: string;
+  userId: string;
+}>('nl_query_answered');

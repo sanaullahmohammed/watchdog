@@ -553,3 +553,19 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
   summary: Only the list of AI drafts has a test that notices when a route puts what the caller sent after the session's organization, as in `{ orgId: context.orgId, ...req.query }`. REST keeps an unknown query parameter, so `?orgId=` would then read another organization. Every route and resolver has the right order today.
   evidence: Tried on 2026-12-30 with that list. In the other order it answered with another organization's draft, and no test failed until one was added. `src/shared/api/contract/authenticated-surface.spec.ts` already reads every operation with the TypeScript parser, and could hold each to the order.
   target: Epic 8 (default).
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
+  summary: A question can only be about uptime. The kinds `incidents` and `maintenance`, and their fields, are missing from the intent and the sources.
+  evidence: AI.md 3.2 has `incidentStatuses`, `impacts` and `maintenanceStatuses` in the intent, and `status` and `impact` in a source. They come as new values of `NlQueryKind` and `NlQuerySourceType`. With them these texts of story 7.10 change: the operation, the instructions to the AI, the answer for `unsupported`, and the words of `sources` and its fields.
+  target: Story 7.11.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
+  summary: A service whose name looks like an email address or a key cannot be asked about. The gate takes the name out before the AI sees the question, and the answer then says that the AI gave a name which is not in the question. `Basic API` is such a name too, because the gate takes out what follows `Basic`.
+  evidence: Tried on 2026-12-30. The AI gets `How was the Basic [secret removed]?`, and the name it gives back does not stand in the question. Of 54 names of services tried, `Basic API` is the only one without an address in it that is taken out of every question. The gate could tell the handler what it took out, or the answer could say why the name was left out.
+  target: Story 7.11, which asks the owner about the words of these answers anyway.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
+  summary: A name is found only if its spaces and letters are the same characters in the question, in the answer of the AI and in the stored name. With two spaces, a line break or a no-break space inside it, or with an accent written as a character of its own, it is left out. `Auth  Service` with two spaces is looked up as `Auth`, which also finds "Auth Gateway".
+  evidence: Tried on 2026-12-30 with the finished code. No figure is wrong, because the answer names each service it is about. To count them as the same, the comparison with the question and the search in the database both have to change, and so does a rule that the owner approved.
+  target: Story 7.11, which looks names up in the same way.
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
+  summary: The uptime query of the public page is slow while Postgres has old statistics about an organization that has just grown. Each service is then compared with all its organization's days.
+  evidence: Tried on 2026-12-30 with 500 public services and 90 days each. `listPublicUptime` took 2.2 seconds with statistics from before their rows came, and 0.3 seconds once the tables were analyzed. The search of story 7.10 had the same weakness, up to 9 seconds, until each service looked up its own days with `cross join lateral`.
+  target: Epic 8 (default).
