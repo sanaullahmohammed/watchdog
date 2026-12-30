@@ -178,6 +178,113 @@ const KEPT: readonly [string, string][] = [
 /** The text in a JSON document, where quotes and backslashes are escaped. */
 const inJson = (text: string) => JSON.stringify({ note: text, count: 1 });
 
+/** The blanks within a line beside the space, which JSON writes as they are
+ * but for the tab. */
+const BLANKS: readonly [string, string][] = [
+  ['a tab', '\t'],
+  ['a no-break space', '\u00a0'],
+  ['a narrow no-break space', '\u202f'],
+  ['an em space', '\u2003'],
+  ['an ideographic space', '\u3000'],
+  ['a zero-width space', '\u200b'],
+];
+
+/** Each place where a blank may stand: the text, and what it is cleaned to. */
+const PLACES: readonly [string, (b: string) => [string, string]][] = [
+  [
+    'before the colon of a label',
+    (b) => [`password${b}: hunter2`, `password${b}: [secret removed]`],
+  ],
+  [
+    'after the colon of a label',
+    (b) => [`password:${b}hunter2`, `password:${b}[secret removed]`],
+  ],
+  [
+    'between the two words of a label',
+    (b) => [`api${b}key: abc123DEF`, `api${b}key: [secret removed]`],
+  ],
+  [
+    'several times between the two words of a label',
+    (b) => [
+      `private${b}${b} ${b}keys=abc123DEF`,
+      `private${b}${b} ${b}keys=[secret removed]`,
+    ],
+  ],
+  [
+    'before the colon of Authorization',
+    (b) => [`authorization${b}: k-1`, `authorization${b}: [secret removed]`],
+  ],
+  [
+    'after the colon of Authorization',
+    (b) => [`authorization:${b}k-1`, `authorization:${b}[secret removed]`],
+  ],
+  [
+    'after the scheme of Authorization',
+    (b) => [`authorization: Token${b}k-1`, 'authorization: [secret removed]'],
+  ],
+  [
+    'before the colon of Cookie',
+    (b) => [`cookie${b}: sid=abc`, `cookie${b}: [secret removed]`],
+  ],
+  [
+    'after the colon of Cookie',
+    (b) => [`cookie:${b}sid=abc`, `cookie:${b}[secret removed]`],
+  ],
+  [
+    'between the pairs of a cookie',
+    (b) => [`cookie: a=1;${b}sid=abc`, 'cookie: [secret removed]'],
+  ],
+  [
+    'after Bearer',
+    (b) => [`Bearer${b}abc123DEF`, `Bearer${b}[secret removed]`],
+  ],
+  [
+    'after Bearer twice',
+    (b) => [
+      `Bearer${b}Bearer${b}abc123DEF`,
+      `Bearer${b}Bearer${b}[secret removed]`,
+    ],
+  ],
+  [
+    'in the first and last line of a private key',
+    (b) => [
+      `-----BEGIN${b}RSA${b}PRIVATE${b}KEY-----\nabc=\n-----END${b}RSA${b}PRIVATE${b}KEY-----`,
+      '[secret removed]',
+    ],
+  ],
+  [
+    'before a line of a private key that was cut off',
+    (b) => [
+      `-----BEGIN PRIVATE KEY-----\n${b}MIIEowMIIEowMIIEow`,
+      '[secret removed]',
+    ],
+  ],
+];
+
+/** Words that are no secret, with a blank where a value could follow. */
+const ORDINARY: readonly ((b: string) => string)[] = [
+  (b) => `token:${b}expired`,
+  (b) => `token: expired${b}`,
+  (b) => `api${b}key creation fails`,
+  (b) => `The api${b}${b}key was rotated on Monday.`,
+  (b) => `Bearer${b}tokens were rejected.`,
+  (b) => `Authorization:${b}required for all users`,
+  (b) => `Authorization: required${b}`,
+  (b) => `cookie:${b}settings are lost`,
+  (b) => `Password:${b}\nThe reset emails were late.`,
+];
+
+/** What ends a line, so that a value on the next one is not read (Known). */
+const LINE_BREAKS: readonly [string, string][] = [
+  ['a line feed', '\n'],
+  ['a carriage return', '\r'],
+  ['a Windows line end', '\r\n'],
+  ['a vertical tab', '\v'],
+  ['a form feed', '\f'],
+  ['a line separator', '\u2028'],
+  ['a paragraph separator', '\u2029'],
+];
+
 describe('cleanPromptText', () => {
   for (const [kind, text, gone] of REMOVED) {
     it(`removes ${kind}`, () => {
@@ -205,6 +312,53 @@ describe('cleanPromptText', () => {
       assert.equal(cleanPromptText(inJson(text)), inJson(text));
     });
   }
+
+  for (const [blank, b] of BLANKS) {
+    for (const [place, example] of PLACES) {
+      it(`reads ${blank} ${place} as a space`, () => {
+        const [text, cleaned] = example(b);
+        assert.equal(cleanPromptText(text), cleaned);
+        assert.equal(cleanPromptText(inJson(text)), inJson(cleaned));
+      });
+    }
+
+    it(`keeps ordinary words around ${blank}`, () => {
+      for (const sentence of ORDINARY) {
+        const text = sentence(b);
+        assert.equal(cleanPromptText(text), text);
+        assert.equal(cleanPromptText(inJson(text)), inJson(text));
+      }
+    });
+  }
+
+  for (const [kind, end] of LINE_BREAKS) {
+    it(`does not read ${kind} as a blank`, () => {
+      for (const text of [
+        `Password:${end}The reset emails were late.`,
+        `password${end}: hunter2`,
+        `secrets:${end}abc123DEF`,
+        `api${end}key: abc123DEF`,
+        `authorization:${end}abc123DEF`,
+        `cookie:${end}sid=abc123`,
+        `Bearer${end}abc123DEF`,
+      ]) {
+        assert.equal(cleanPromptText(text), text);
+        assert.equal(cleanPromptText(inJson(text)), inJson(text));
+      }
+    });
+  }
+
+  it('takes a value whole that holds a zero-width space, as before', () => {
+    for (const [text, cleaned] of [
+      ['password: hun\u200bter2', 'password: [secret removed]'],
+      ['password: "\u200bhunter2"', 'password: "[secret removed]"'],
+      ['cookie: "\u200bsid=abc"', 'cookie: "[secret removed]"'],
+      ['cookie:\u200b=abc', 'cookie:[secret removed]'],
+    ] as const) {
+      assert.equal(cleanPromptText(text), cleaned);
+      assert.equal(cleanPromptText(inJson(text)), inJson(cleaned));
+    }
+  });
 
   it('keeps a label and changes only the value after it', () => {
     assert.equal(
@@ -338,6 +492,10 @@ describe('cleanPromptText on random texts', () => {
     '2026-10-06T18:05:48.861Z',
     '[secret removed]',
     '[email removed]',
+    'api',
+    'key',
+    '\u00a0',
+    '\u200b',
     'é',
     'Ü',
     '5',
@@ -410,6 +568,21 @@ describe('cleanPromptText on hostile texts', () => {
     ['cookie labels', 'cookie:'.repeat(SIZE / 7)],
     ['authorization labels', 'authorization:'.repeat(SIZE / 14)],
     ['one address with a long domain', `a@${'b.'.repeat(SIZE / 2)}`],
+    ['blanks after a password label', `password:${'\u200b'.repeat(SIZE)}`],
+    ['blanks after a quote', `password: "${'\u200b'.repeat(SIZE)}`],
+    ['blanks inside a value', `password: a${'\u200b'.repeat(SIZE)}`],
+    ['blanks after Authorization', `authorization:${'\u00a0'.repeat(SIZE)}`],
+    ['blanks after Cookie', `cookie:${'\u200b'.repeat(SIZE)}`],
+    ['blanks after Bearer', `Bearer${'\\t'.repeat(SIZE / 2)}`],
+    [
+      'api before many blanks',
+      `api${' '.repeat(10_000)}`.repeat(SIZE / 10_000),
+    ],
+    ['api before a few blanks', 'api\u200b \u00a0'.repeat(SIZE / 6)],
+    [
+      'blanks in a private key that was cut off',
+      `-----BEGIN PRIVATE KEY-----${'\u200b'.repeat(SIZE)}`,
+    ],
   ];
 
   for (const [kind, text] of texts) {

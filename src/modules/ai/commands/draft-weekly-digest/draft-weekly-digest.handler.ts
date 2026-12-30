@@ -8,14 +8,15 @@ import {
 import { MAX_OUTPUT_TOKENS } from '@/modules/ai/domain/ai-call-size';
 import type { WeeklyDigest } from '@/modules/ai/domain/ai-draft.types';
 import { judgedWeek, weekUptime } from '@/modules/ai/domain/digest-week';
-import { withTenantTransaction } from '@/shared/db/tenant-transaction';
-import { aiWeeklyDigestDraftedEvent } from '@/shared/events/ai.events';
-import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
+import { nothingHappened } from '@/modules/ai/domain/week-history';
 import {
   finishedDigest,
   weeklyDigestAnswer,
-} from './draft-weekly-digest.answer';
-import { buildWeeklyDigestPrompt } from './draft-weekly-digest.prompt';
+} from '@/modules/ai/domain/weekly-digest-answer';
+import { buildWeeklyDigestPrompt } from '@/modules/ai/domain/weekly-digest-prompt';
+import { withTenantTransaction } from '@/shared/db/tenant-transaction';
+import { aiWeeklyDigestDraftedEvent } from '@/shared/events/ai.events';
+import { assertMatchesSchema } from '@/shared/validation/typebox-guard';
 import { draftWeeklyDigestRequestDtoSchema } from './draft-weekly-digest.schema';
 
 export type DraftWeeklyDigestCommandResult = Promise<{
@@ -61,10 +62,7 @@ export default function makeDraftWeeklyDigest({
           if (uptime === 'deleted') throw new WeekUptimeDeletedError(week);
           if (uptime === 'pending') throw new WeekNotCompleteError(week);
           const found = await weekHistoryRepository.find(tx, week);
-          const { incidents, maintenance, services } = found;
-          if (!incidents.count && !maintenance.count && !services.count) {
-            throw new NothingHappenedError(week);
-          }
+          if (nothingHappened(found)) throw new NothingHappenedError(week);
           return found;
         },
         { isolation: 'repeatable read', readOnly: true },

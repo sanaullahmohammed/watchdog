@@ -1,5 +1,6 @@
 import type aiCallGateService from '@/modules/ai/application/ai-call-gate.service';
 import type aiDraftStoreService from '@/modules/ai/application/ai-draft-store.service';
+import type aiDigestProgressRepository from '@/modules/ai/database/ai-digest-progress.repository';
 import type aiDraftRepository from '@/modules/ai/database/ai-draft.repository';
 import type aiSettingsRepository from '@/modules/ai/database/ai-settings.repository';
 import type aiUsageRepository from '@/modules/ai/database/ai-usage.repository';
@@ -29,6 +30,7 @@ declare global {
     incidentSearchRepository: ReturnType<typeof incidentSearchRepository>;
     maintenanceSearchRepository: ReturnType<typeof maintenanceSearchRepository>;
     weekHistoryRepository: ReturnType<typeof weekHistoryRepository>;
+    aiDigestProgressRepository: ReturnType<typeof aiDigestProgressRepository>;
     /** The only caller of `llmProvider` (story 7.3). */
     aiCallGateService: ReturnType<typeof aiCallGateService>;
     aiDraftStoreService: ReturnType<typeof aiDraftStoreService>;

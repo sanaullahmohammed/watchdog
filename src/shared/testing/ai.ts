@@ -56,6 +56,78 @@ export async function setAiCount(
   `;
 }
 
+/** Both switches: on since a time, or off; AI can stay on without the digest. */
+export const switchDigest = (
+  orgId: string,
+  digestSince: string | null,
+  aiSince = digestSince,
+) =>
+  withTenantTransaction(
+    orgId,
+    ({ sql: tx }) => tx`
+      insert into ai_settings (org_id, enabled_at, weekly_digest_enabled_at)
+      values (${orgId}, ${aiSince}, ${digestSince})
+      on conflict (org_id) do update set
+        enabled_at = excluded.enabled_at,
+        weekly_digest_enabled_at = excluded.weekly_digest_enabled_at
+    `,
+  );
+
+/** How far the worker is with the organization, or nothing. */
+export async function digestProgress(orgId: string) {
+  const [row] = await withTenantTransaction(
+    orgId,
+    ({ sql: tx }) => tx<
+      { week: string; attempts: number; next_attempt_at: Date | null }[]
+    >`
+      select week_start::text as week, attempts, next_attempt_at
+      from ai_digest_progress
+    `,
+  );
+  return (
+    row && {
+      week: row.week,
+      attempts: row.attempts,
+      next: row.next_attempt_at?.toISOString() ?? null,
+    }
+  );
+}
+
+export const setDigestProgress = (
+  orgId: string,
+  week: string,
+  attempts: number,
+  next: string | null,
+) =>
+  withTenantTransaction(
+    orgId,
+    ({ sql: tx }) => tx`
+      insert into ai_digest_progress
+        (org_id, week_start, attempts, next_attempt_at)
+      values (${orgId}, ${week}, ${attempts}, ${next})
+      on conflict (org_id) do update set week_start = excluded.week_start,
+        attempts = excluded.attempts,
+        next_attempt_at = excluded.next_attempt_at
+    `,
+  );
+
+/** The worker's count of `day`; 0 where there is no row. */
+export async function workerCalls(day: string) {
+  const [row] = await sql<{ calls: number }[]>`
+    select calls from ai_usage
+    where scope = 'worker' and scope_id = '' and day = ${day}
+  `;
+  return row?.calls ?? 0;
+}
+
+export async function setWorkerCalls(day: string, calls: number) {
+  await sql`
+    insert into ai_usage (scope, scope_id, day, calls)
+    values ('worker', '', ${day}, ${calls})
+    on conflict (scope, scope_id, day) do update set calls = excluded.calls
+  `;
+}
+
 export async function deleteAiCounts(days: ReadonlySet<string>) {
   await sql`delete from ai_usage where day::text in ${sql([...days])}`;
 }

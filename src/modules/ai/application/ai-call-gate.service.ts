@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { env } from '@/config';
 import {
   AiCallMistakeError,
+  AiContentFilteredError,
   AiLimitReachedError,
   AiNotSwitchedOnError,
   AiUnavailableError,
@@ -18,14 +19,19 @@ import { isAiAvailable } from '@/modules/ai/infrastructure/unavailable-provider'
 import { getRequestId } from '@/shared/app/app-request-context';
 import {
   insideTenantTransaction,
+  type TenantTransaction,
   withTenantTransaction,
 } from '@/shared/db/tenant-transaction';
 
 /** A call to the model, and who it is for. The gate sets the signal. */
 export type AiCallRequest<T> = Omit<LlmStructuredRequest<T>, 'signal'> & {
   orgId: string;
-  userId: string;
-};
+} & (
+    | { userId: string; recordTry?: never }
+    // The worker's call has no person. `recordTry` runs in the transaction that
+    // counts it, so a call is never sent without its try.
+    | { userId: null; recordTry: (tx: TenantTransaction) => Promise<void> }
+  );
 
 /** The UTC day of `now`, and the seconds left of it. */
 function utcDay(now: Date) {
@@ -57,13 +63,29 @@ export default function aiCallGateService({
     if (stopping.signal.aborted) throw new AiUnavailableError();
   };
 
-  /** Counts the call for the person, the organization and the server, or not at all. */
-  async function count(orgId: string, userId: string) {
+  /**
+   * Counts the call for the person or the worker, the organization and the
+   * server, and records the worker's try, or does none of it.
+   */
+  async function count(
+    orgId: string,
+    userId: string | null,
+    recordTry: AiCallRequest<unknown>['recordTry'],
+  ) {
     const { day, secondsLeft } = utcDay(clock());
     const { perPerson, perOrganization, total } = env.ai.dailyCalls;
+    // People keep half of the day's calls.
+    const own =
+      userId === null
+        ? ({
+            scope: 'worker',
+            scopeId: '',
+            limit: Math.ceil(total / 2),
+          } as const)
+        : ({ scope: 'person', scopeId: userId, limit: perPerson } as const);
     // Always in this order, so that two calls cannot deadlock.
     const counts = [
-      { scope: 'person', scopeId: userId, limit: perPerson },
+      own,
       { scope: 'organization', scopeId: orgId, limit: perOrganization },
       { scope: 'server', scopeId: '', limit: total },
     ] as const;
@@ -74,6 +96,7 @@ export default function aiCallGateService({
           throw new AiLimitReachedError(one.scope, one.limit, secondsLeft);
         }
       }
+      await recordTry?.(tx);
     });
   }
 
@@ -81,6 +104,7 @@ export default function aiCallGateService({
     async call<T>({
       orgId,
       userId,
+      recordTry,
       ...request
     }: AiCallRequest<T>): Promise<LlmStructuredResponse<T>> {
       if (!isAiAvailable(llmProvider)) throw new AiUnavailableError();
@@ -101,7 +125,7 @@ export default function aiCallGateService({
       }
 
       assertRunning();
-      await count(orgId, userId);
+      await count(orgId, userId, recordTry);
       // Again, because counting can wait for a row.
       assertRunning();
 
@@ -152,6 +176,7 @@ export default function aiCallGateService({
             },
             'AI call',
           );
+          if (code === 'content_filter') throw new AiContentFilteredError();
         } else {
           // A bug of ours. Its text could quote the prompt or the key.
           logger.error(

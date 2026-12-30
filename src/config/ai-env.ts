@@ -32,6 +32,13 @@ export const aiEnvProperties = {
     minimum: 1,
     maximum: 300_000,
   }),
+  // How often the worker's AI pass looks for digests to write. The maximum is
+  // the largest delay Node's setInterval honours.
+  AI_PASS_INTERVAL_MS: Type.Integer({
+    default: 60_000,
+    minimum: 1_000,
+    maximum: 2_147_483_647,
+  }),
   // The most calls a day, in UTC, that the gate counts.
   AI_DAILY_CALLS_PER_PERSON: Type.Integer(aDailyLimit(20)),
   AI_DAILY_CALLS_PER_ORGANIZATION: Type.Integer(aDailyLimit(40)),

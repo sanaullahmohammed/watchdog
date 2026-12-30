@@ -1,7 +1,9 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { asValue } from 'awilix';
 import type * as WorkerModule from '@/worker';
 import { withoutAiKey } from './child-env';
+import { FakeLlmProvider } from './llm';
 
 /**
  * Test-only seam: starts the real worker, scoped to the given organizations, in
@@ -11,6 +13,23 @@ import { withoutAiKey } from './child-env';
  * importing this file for `spawnScopedWorker` loads no configuration.
  */
 const REPO_ROOT = join(__dirname, '..', '..', '..');
+
+/** Begins the argument that gives a spawned worker a fake AI. */
+const FAKE_AI = '--fake-ai=';
+
+/** The line the worker writes for each call that reaches the fake. */
+export const FAKE_AI_CALL = 'fake AI call';
+
+export interface FakeAi {
+  /** Where the worker's clock stands still. */
+  now: string;
+  /** When a call is answered: at once, after SIGTERM has arrived, or never. */
+  answers: 'at-once' | 'after-sigterm' | 'never';
+}
+
+type WorkerOptions = NonNullable<
+  Parameters<typeof WorkerModule.startWorker>[0]
+>;
 
 export interface ScopedWorker {
   readonly child: ChildProcess;
@@ -23,10 +42,12 @@ export interface ScopedWorker {
 export function spawnScopedWorker(
   orgIds: readonly string[],
   env: NodeJS.ProcessEnv,
+  ai?: FakeAi,
 ): ScopedWorker {
+  const fake = ai ? [`${FAKE_AI}${JSON.stringify(ai)}`] : [];
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', __filename, ...orgIds],
+    ['--import', 'tsx', __filename, ...fake, ...orgIds],
     { cwd: REPO_ROOT, env: withoutAiKey(env) },
   );
   let output = '';
@@ -86,8 +107,36 @@ export function runHealthcheck(env: NodeJS.ProcessEnv) {
   );
 }
 
+/** Puts the fake provider and a clock that stands still into the worker. */
+function prepareFakeAi({ now, answers }: FakeAi): WorkerOptions['prepare'] {
+  const provider = new FakeLlmProvider(async () => {
+    process.stdout.write(`${FAKE_AI_CALL}\n`);
+    if (answers === 'never') await new Promise(() => {});
+    if (answers === 'after-sigterm') {
+      // A moment after the signal, so a worker that does not wait for the call
+      // has closed its app by then.
+      await new Promise((resolve) =>
+        process.once('SIGTERM', () => setTimeout(resolve, 500)),
+      );
+    }
+    return {
+      summary: 'Written by the fake.',
+      highlights: [],
+      recommendedFollowUps: [],
+      caveats: [],
+    };
+  });
+  return (app) =>
+    app.diContainer.register({
+      llmProvider: asValue(provider),
+      clock: asValue(() => new Date(now)),
+    });
+}
+
 if (require.main === module) {
-  const orgIds = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const fake = args.find((one) => one.startsWith(FAKE_AI));
+  const orgIds = args.filter((one) => one !== fake);
   if (orgIds.length === 0) {
     process.stderr.write('refusing to start an unscoped worker\n');
     process.exit(1);
@@ -95,7 +144,12 @@ if (require.main === module) {
   try {
     // A require inside the main branch: loading config is deferred to here.
     const { startWorker } = require('@/worker') as typeof WorkerModule;
-    startWorker({ orgIds }).catch(fail);
+    startWorker({
+      orgIds,
+      prepare: fake
+        ? prepareFakeAi(JSON.parse(fake.slice(FAKE_AI.length)))
+        : undefined,
+    }).catch(fail);
   } catch (error) {
     fail(error);
   }

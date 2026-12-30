@@ -96,6 +96,10 @@ function names(path: string, name: string): boolean {
   return found;
 }
 
+/** The worker's handler: no operation reaches it, so none can call it twice. */
+const WORKER_HANDLER =
+  'modules/ai/commands/write-due-weekly-digest/write-due-weekly-digest.handler.ts';
+
 /** The fields of `type Mutation` in the SDL beside a handler. */
 async function mutationsBeside(handler: string): Promise<string[]> {
   const folder = dirname(handler);
@@ -138,9 +142,14 @@ describe('who uses the AI call gate', () => {
         'only the handler of a mutation may use the gate',
       );
       const own = await mutationsBeside(path);
-      assert.ok(own.length > 0, `${relative(SRC, path)} has no mutation`);
+      assert.equal(
+        own.length === 0,
+        relative(SRC, path) === WORKER_HANDLER,
+        `${relative(SRC, path)} has ${own.length} mutations`,
+      );
       mutations.push(...own);
     }
+    assert.ok(handlers.some((path) => relative(SRC, path) === WORKER_HANDLER));
     assert.deepEqual(mutations.sort(), [...AI_MUTATIONS].sort());
   });
 

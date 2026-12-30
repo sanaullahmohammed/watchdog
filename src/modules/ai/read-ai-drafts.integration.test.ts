@@ -49,7 +49,7 @@ const DRAFT_FIELDS: Fields = {
     'String',
   ],
   requestedByUserId: [
-    'Who asked for the draft. Null once their account is deleted.',
+    'Who asked for the draft. Null for a weekly digest that WatchDog wrote by itself, and once their account is deleted.',
     'ID',
   ],
   createdAt: ['When the draft was written.', 'String!'],

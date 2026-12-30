@@ -76,6 +76,7 @@ services:
       AZURE_AI_FOUNDRY_API_KEY: ${AZURE_AI_FOUNDRY_API_KEY:-}
       AZURE_AI_FOUNDRY_DEPLOYMENT: ${AZURE_AI_FOUNDRY_DEPLOYMENT:-}
       AI_CALL_TIMEOUT_MS: ${AI_CALL_TIMEOUT_MS:-45000}
+      AI_PASS_INTERVAL_MS: ${AI_PASS_INTERVAL_MS:-60000}
       # The most AI calls a UTC day may hold: by one person, by one
       # organization, and by the whole server. An empty one takes the default.
       AI_DAILY_CALLS_PER_PERSON: ${AI_DAILY_CALLS_PER_PERSON:-20}
@@ -116,6 +117,7 @@ services:
       AZURE_AI_FOUNDRY_API_KEY: ${AZURE_AI_FOUNDRY_API_KEY:-}
       AZURE_AI_FOUNDRY_DEPLOYMENT: ${AZURE_AI_FOUNDRY_DEPLOYMENT:-}
       AI_CALL_TIMEOUT_MS: ${AI_CALL_TIMEOUT_MS:-45000}
+      AI_PASS_INTERVAL_MS: ${AI_PASS_INTERVAL_MS:-60000}
       # The most AI calls a UTC day may hold: by one person, by one
       # organization, and by the whole server. An empty one takes the default.
       AI_DAILY_CALLS_PER_PERSON: ${AI_DAILY_CALLS_PER_PERSON:-20}
