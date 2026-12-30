@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   confirmedIncident,
+  confirmedIncidentInSearch,
   publicTimelineEntry,
   RESERVED_ALIAS,
   visibleService,
@@ -29,6 +30,7 @@ describe('the public rule fragments', () => {
       visibleService,
       publicTimelineEntry,
       confirmedIncident,
+      confirmedIncidentInSearch,
     ]) {
       assert.throws(
         () => fragment(tx, RESERVED_ALIAS),

@@ -164,7 +164,7 @@ watchdog/
 │   │   ├── monitoring/
 │   │   ├── notification/
 │   │   ├── status-page/
-│   │   └── ai/                # provider port, Azure adapter, call gate, drafts of incident updates and postmortems, reads of them, and answers to questions about uptime
+│   │   └── ai/                # provider port, Azure adapter, call gate, drafts of incident updates and postmortems, reads of them, and answers to questions about uptime, incidents and maintenance
 │   ├── server/
 │   │   ├── auth/              # Better Auth instance, active-org and role resolution
 │   │   └── realtime/          # LISTEN connection, admin subscription

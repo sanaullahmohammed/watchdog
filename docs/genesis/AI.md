@@ -378,10 +378,11 @@ Every value is one of a fixed list, a date, or a name that is passed to SQL as a
 
 How WatchDog runs one:
 
-- **Services** are matched by name or slug, in whole or in part, ignoring case. When a name matches none, the answer says so, and repeats the name only if the question contains it. Any other name is also left out of the `intent` that is returned, so no word of the model's own gets into an answer. An archived service is found only when the question names it.
-- **Dates.** Without any, the last 90 days count, and for maintenance the next 90 as well. With only a start, the period ends today, or 90 days after a start in the future. With only an end, it is the 90 days before it. A start after its end is refused. For uptime and incidents, days to come are cut off, and when none is left the answer says that the period has not begun. A search covers at most 400 days, as long as daily uptime is kept by default. A longer one is cut to the 400 days nearest today, and a caveat says so. The answer always names its period.
-- **Rows.** At most 50: the newest incidents and windows, or the services with the lowest uptime. A caveat gives the full number.
-- **Incidents** that nobody confirmed are left out: drafts, and drafts that were dismissed.
+- **Services** are matched by name or slug, in whole or in part, ignoring case, white space of another kind or number, and the way an accent is stored. When a name matches none, the answer says so, and repeats the name only if the question contains it. Any other name is also left out of the `intent` that is returned, so no word of the model's own gets into an answer. A name that was hidden from the model (4.4) is not looked up, and the answer says so. An archived service is found only when the question names it.
+- **Dates.** Without any, the last 90 days count, and for maintenance the next 90 as well. With only a start, the period ends today, or 90 days after a start in the future. With only an end, it is the 90 days before it. For maintenance, a start today counts like one in the future, and with only an end in the future the period begins today. A start after its end is refused. For uptime and incidents, days to come are cut off, and when none is left the answer says that the period has not begun. A search covers at most 400 days, as long as daily uptime is kept by default. A longer one is cut to the 400 days nearest today, and a caveat says so. The answer always names its period.
+- **Rows.** At most 50: the newest incidents, the maintenance windows nearest to today, or the services with the lowest uptime. A caveat gives the full number.
+- **Incidents** are those that were open at some moment of the period. Those that nobody confirmed are left out: drafts, and drafts that were dismissed.
+- **Maintenance** is found by its planned time, also when the work was done earlier or later.
 - **Uptime** is the share of successful checks in the daily rollups. A service without any in the period is named as having no data, never as 100%.
 - **Status changes.** WatchDog does not record when a service's status changed (`DOMAIN.md`, Status recomputation). When `asksWhenStatusChanged` is true, a caveat says so, whatever the search found.
 - **`unsupported`** gets an answer that names what can be asked.
@@ -408,7 +409,7 @@ export interface NlQuerySource {
   /** The service's name, or the title of the incident or window. */
   label: string;
 
-  /** When it began and ended. For uptime, the first and last day counted. */
+  /** When it began and ended, for maintenance as planned. For uptime, the first and last day counted. */
   from: string;
   to: string | null;
 

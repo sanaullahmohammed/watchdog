@@ -19,6 +19,12 @@ const nlQueryAnswerSchema = `
     from: String
     "${INTENT.to}"
     to: String
+    "${INTENT.incidentStatuses}"
+    incidentStatuses: [IncidentStatus!]!
+    "${INTENT.impacts}"
+    impacts: [IncidentImpact!]!
+    "${INTENT.maintenanceStatuses}"
+    maintenanceStatuses: [MaintenanceStatus!]!
     "${INTENT.asksWhenStatusChanged}"
     asksWhenStatusChanged: Boolean!
   }
@@ -34,6 +40,10 @@ const nlQueryAnswerSchema = `
     from: String!
     "${SOURCE.to}"
     to: String
+    "${SOURCE.status}"
+    status: String
+    "${SOURCE.impact}"
+    impact: IncidentImpact
     "${SOURCE.totalChecks}"
     totalChecks: Int
     "${SOURCE.failedChecks}"

@@ -556,16 +556,20 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
   summary: A question can only be about uptime. The kinds `incidents` and `maintenance`, and their fields, are missing from the intent and the sources.
   evidence: AI.md 3.2 has `incidentStatuses`, `impacts` and `maintenanceStatuses` in the intent, and `status` and `impact` in a source. They come as new values of `NlQueryKind` and `NlQuerySourceType`. With them these texts of story 7.10 change: the operation, the instructions to the AI, the answer for `unsupported`, and the words of `sources` and its fields.
-  target: Story 7.11.
+  target: Story 7.11. RESOLVED by story 7.11: both kinds are searched, and the texts named here are changed.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
   summary: A service whose name looks like an email address or a key cannot be asked about. The gate takes the name out before the AI sees the question, and the answer then says that the AI gave a name which is not in the question. `Basic API` is such a name too, because the gate takes out what follows `Basic`.
   evidence: Tried on 2026-12-30. The AI gets `How was the Basic [secret removed]?`, and the name it gives back does not stand in the question. Of 54 names of services tried, `Basic API` is the only one without an address in it that is taken out of every question. The gate could tell the handler what it took out, or the answer could say why the name was left out.
-  target: Story 7.11, which asks the owner about the words of these answers anyway.
+  target: Story 7.11, which asks the owner about the words of these answers anyway. RESOLVED by story 7.11: the name is still not looked up, but the answer now says that WatchDog hid it from the AI, and asks for another part of it.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
   summary: A name is found only if its spaces and letters are the same characters in the question, in the answer of the AI and in the stored name. With two spaces, a line break or a no-break space inside it, or with an accent written as a character of its own, it is left out. `Auth  Service` with two spaces is looked up as `Auth`, which also finds "Auth Gateway".
   evidence: Tried on 2026-12-30 with the finished code. No figure is wrong, because the answer names each service it is about. To count them as the same, the comparison with the question and the search in the database both have to change, and so does a rule that the owner approved.
-  target: Story 7.11, which looks names up in the same way.
+  target: Story 7.11, which looks names up in the same way. RESOLVED by story 7.11: white space and accents count as the same in the question, in the answer of the AI and in the stored name.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
   summary: The uptime query of the public page is slow while Postgres has old statistics about an organization that has just grown. Each service is then compared with all its organization's days.
   evidence: Tried on 2026-12-30 with 500 public services and 90 days each. `listPublicUptime` took 2.2 seconds with statistics from before their rows came, and 0.3 seconds once the tables were analyzed. The search of story 7.10 had the same weakness, up to 9 seconds, until each service looked up its own days with `cross join lateral`.
   target: Epic 8 (default).
+- source_spec: `docs/bmad/implementation-artifacts/spec-7-11-ask-about-incidents-and-maintenance.md`
+  summary: The gate leaves a secret in a prompt when a tab stands between its label and the secret, as in `password:<tab>hunter`. It goes to the AI.
+  evidence: Two of the story's reviewers. Reproduced on 2026-12-30, and older than that story. A prompt holds its data as JSON, where a tab is written as `\t`, while the rules in `src/modules/ai/domain/clean-prompt-text.ts` allow only a space or a real tab there. `password: hunter` is taken out. `password:<tab>hunter`, `token =<tab>Abc123def`, `cookie:<tab>sid=abc123` and `Bearer<tab>abc123DEF` are not. An email address, and a value that looks like a key by itself, are still taken out. This holds for every AI feature.
+  target: Story 7.12, which sends more stored texts through the gate.

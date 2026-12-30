@@ -459,6 +459,9 @@ describe('Every GraphQL mutation runs over GraphQL (story 9.11)', () => {
               services: [],
               from: null,
               to: null,
+              incidentStatuses: [],
+              impacts: [],
+              maintenanceStatuses: [],
               asksWhenStatusChanged: false,
             };
           }
