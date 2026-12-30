@@ -16,6 +16,7 @@ import {
 import { deleteAiCounts, insertAiDraft, switchAi } from '@/shared/testing/ai';
 import { testClock } from '@/shared/testing/clock';
 import { emailsOf } from '@/shared/testing/emails';
+import { emitted } from '@/shared/testing/events';
 import {
   declareIncident,
   insertConfirmedSubscriber,
@@ -32,7 +33,7 @@ import {
 import { listenForOrg } from '@/shared/testing/notifications';
 import { postmortemContent } from '@/shared/testing/postmortem';
 import {
-  addMember,
+  joinOrganization,
   rowsOf,
   signUpWithOrg,
   TEST_ORIGIN,
@@ -107,23 +108,13 @@ async function newOperator() {
 
 type Operator = Awaited<ReturnType<typeof newOperator>>;
 
-/**
- * Another member of `owner`'s organization. Signing up gave them one of their
- * own, which stays their session's active one until it is set.
- */
+/** Another member of `owner`'s organization. */
 async function newMember(owner: Operator): Promise<Operator> {
   const member = await newOperator();
-  await addMember(app, owner, {
+  await joinOrganization(app, owner, {
     cookie: member.cookie,
     email: `${member.label}@example.test`,
   });
-  const active = await app.inject({
-    method: 'POST',
-    url: '/api/auth/organization/set-active',
-    headers: { cookie: member.cookie, origin: TEST_ORIGIN },
-    payload: { organizationId: owner.orgId },
-  });
-  assert.equal(active.statusCode, 200, active.body);
   return { ...member, orgId: owner.orgId };
 }
 
@@ -282,22 +273,6 @@ const stored = async (orgId: string) => ({
   drafts: await rowsOf(orgId, 'ai_drafts'),
   postmortems: await rowsOf(orgId, 'postmortems'),
 });
-
-/** Runs `run`, and returns beside it the type of every event emitted meanwhile. */
-async function emitted<T>(run: () => Promise<T>) {
-  const bus = app.eventBus;
-  const { emit } = bus;
-  const seen: string[] = [];
-  bus.emit = (event) => {
-    seen.push(event.type);
-    emit(event);
-  };
-  try {
-    return { result: await run(), seen };
-  } finally {
-    bus.emit = emit;
-  }
-}
 
 describe('a saved postmortem', () => {
   let owner: Operator;
@@ -675,7 +650,7 @@ describe('saving a postmortem', () => {
       await live.settle(app);
       const heard = live.received.length;
 
-      const { seen } = await emitted(async () => {
+      const { seen } = await emitted(app, async () => {
         for (const surface of SURFACES) {
           const aiDraftId = await newDraft(owner, incidentId);
           for (const begun of [{}, { aiDraftId }]) {
@@ -1076,7 +1051,7 @@ describe('a refused postmortem', () => {
           await refusal.arrange(at);
         const before = await stored(owner.orgId);
 
-        const { result, seen } = await emitted(() =>
+        const { result, seen } = await emitted(app, () =>
           save(surface, owner, incidentId, postmortem),
         );
 
@@ -1118,7 +1093,7 @@ describe('a refused postmortem', () => {
         { statusCode: 400, message },
       );
 
-    const { seen } = await emitted(async () => {
+    const { seen } = await emitted(app, async () => {
       await refused({}, incidentId, NEEDS_PERSON);
       // 2 before 3, and 1 before 2.
       await refused({}, randomUUID(), NEEDS_PERSON);
@@ -1336,7 +1311,7 @@ describe('two saves of a postmortem', () => {
           (tx) => tx`delete from ai_drafts where id = ${aiDraftId}`,
         );
 
-        const { result, seen } = await emitted(async () => {
+        const { result, seen } = await emitted(app, async () => {
           const sent = save(surface, owner, incidentId, {
             ...postmortemContent(),
             aiDraftId,

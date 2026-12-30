@@ -51,6 +51,14 @@ const registry: Record<string, Entry> = {
     query: `query ($id: ID!) { postmortem(id: $id) { id } }`,
     arg: 'id',
   },
+  aiDraft: {
+    query: `query ($id: ID!) { aiDraft(id: $id) { id } }`,
+    arg: 'id',
+  },
+  aiDrafts: {
+    query: `query ($id: ID!) { aiDrafts(filter: { incidentId: $id }) { id } }`,
+    arg: 'incidentId',
+  },
   maintenanceWindow: {
     query: `query ($id: ID!) { maintenanceWindow(id: $id) { id } }`,
     arg: 'id',

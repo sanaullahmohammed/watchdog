@@ -101,6 +101,25 @@ export async function addMember(
   return JSON.parse(accepted.body).member.id as string;
 }
 
+/**
+ * `addMember`, after which `owner`'s organization is the invitee's active one.
+ * Signing up gave them one of their own, which stays active until it is set.
+ */
+export async function joinOrganization(
+  app: FastifyInstance,
+  owner: { cookie: string; orgId: string },
+  invitee: { cookie: string; email: string },
+) {
+  await addMember(app, owner, invitee);
+  const active = await app.inject({
+    method: 'POST',
+    url: '/api/auth/organization/set-active',
+    headers: { cookie: invitee.cookie, origin: TEST_ORIGIN },
+    payload: { organizationId: owner.orgId },
+  });
+  assert.equal(active.statusCode, 200, active.body);
+}
+
 /** Every row of a table that the organization can read, as plain arrays. */
 export const rowsOf = async (orgId: string, table: string) => [
   ...(await withTenantTransaction(

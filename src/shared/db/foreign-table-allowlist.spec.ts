@@ -69,7 +69,9 @@ const OWNED: Readonly<Record<string, readonly string[]>> = {
 const FOREIGN: Readonly<Record<string, readonly string[]>> = {
   // What a draft is written from (stories 7.4, 7.5 and 7.7): the incident, its
   // timeline entries, the services it affects, for an update the organization's
-  // other live ones too, and their monitors with their failed checks.
+  // other live ones too, and their monitors with their failed checks. The reads
+  // of the drafts look up what one became: an entry or a version of the
+  // postmortem (story 7.9).
   ai: [
     'incidents',
     'incident_updates',
@@ -77,6 +79,7 @@ const FOREIGN: Readonly<Record<string, readonly string[]>> = {
     'services',
     'monitors',
     'check_results',
+    'postmortems',
   ],
   // Posting and saving a postmortem read the AI draft that the text began as
   // (stories 7.6 and 7.8).
