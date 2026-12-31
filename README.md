@@ -4,15 +4,15 @@ WatchDog is a self-hosted, multi-tenant status page platform for teams that want
 
 ## Current status
 
-WatchDog is being built in phases (see [ROADMAP.md](./docs/genesis/ROADMAP.md)). v1 is an API: it serves JSON and GraphQL for an integrator to render, and ships no browser UI. As of 2026-12-23:
+WatchDog is being built in phases (see [ROADMAP.md](./docs/genesis/ROADMAP.md)). v1 is an API: it serves JSON and GraphQL for an integrator to render, and ships no browser UI. As of 2026-12-31:
 
-- **Runs today:** sign-up, organizations and active-organization switching (Better Auth); services, groups, archive/restore and manual status overrides; incidents with an append-only timeline; scheduled maintenance that starts and completes on time; monitoring checks, draft incidents after repeated failures and 90-day uptime data; one effective status per service; the public status page as JSON and as GraphQL `publicStatusPage`, with a live stream; admin GraphQL subscriptions; email subscriptions and an Atom feed; the admin REST and GraphQL API, with Swagger at `/api-docs`; a demo seed.
+- **Runs today:** sign-up, organizations and active-organization switching (Better Auth); services, groups, archive/restore and manual status overrides; incidents with an append-only timeline; scheduled maintenance that starts and completes on time; monitoring checks, draft incidents after repeated failures and 90-day uptime data; one effective status per service; the public status page as JSON and as GraphQL `publicStatusPage`, with a live stream; admin GraphQL subscriptions; email subscriptions and an Atom feed; AI help for members once their organization switches it on (drafts of incident updates and postmortems, suggestions for an incident's impact and services, a weekly digest, and answers to questions about uptime, incidents and maintenance), with your own Azure AI Foundry endpoint and key; the admin REST and GraphQL API, with Swagger at `/api-docs`; a demo seed.
 - **Try it:** these need no sign-in, and Compose serves them at `http://localhost:3000`. `:orgSlug` is an organization's slug, such as `acme-demo` after `pnpm run db:seed`.
   - `GET /status/:orgSlug`: status page JSON
   - `GET /status/:orgSlug/events`: live stream (SSE)
   - `GET /status/:orgSlug/feed.atom`: Atom feed
   - `POST /status/:orgSlug/subscribers` with `{"email": "you@example.com"}`: subscribe. Under Compose, the emails land in Mailpit at `http://localhost:8025`.
-- **Planned for v1, not built yet:** AI assistance; hardening and release.
+- **Planned for v1, not built yet:** hardening and release.
 - **Progress:** [`sprint-status.yaml`](./docs/bmad/implementation-artifacts/sprint-status.yaml).
 
 ## v1 scope
@@ -45,7 +45,7 @@ Per-organization public status payload at `/status/:orgSlug`, with live updates 
 
 Local demoable email through Mailpit, an Atom feed, and public email subscribe, confirm and unsubscribe; see [DOMAIN.md](./docs/genesis/DOMAIN.md) and [ROADMAP.md](./docs/genesis/ROADMAP.md).
 
-### Agentic-AI (planned)
+### Agentic-AI (built)
 
 Human-in-the-loop incident copilot, natural-language status-history query, and weekly digest generation behind a provider port; see [AI.md](./docs/genesis/AI.md).
 

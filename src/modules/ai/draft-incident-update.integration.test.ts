@@ -9,6 +9,7 @@ import {
   type TenantTransaction,
   withTenantTransaction,
 } from '@/shared/db/tenant-transaction';
+import type { IncidentStatus } from '@/shared/domain/status-inputs';
 import { aiIncidentUpdateDraftedEvent } from '@/shared/events/ai.events';
 import * as incidentEvents from '@/shared/events/incident.events';
 import {
@@ -32,6 +33,7 @@ import {
   declareIncident,
   failureOutcome,
   insertConfirmedSubscriber,
+  insertIncidents,
   insertIncidentUpdate,
   openMonitorDraft,
   recordCheckOutcome,
@@ -1142,6 +1144,40 @@ describe('a long timeline', () => {
     const { answer, sent } = await timeline((index) => `entry ${index}`);
     assert.equal(sent, 20);
     assert.deepEqual(answer.caveats, []);
+  });
+
+  it('gives only what is public, where more than 20 entries are not', async () => {
+    const operator = await newCaller();
+    const many = (status: IncidentStatus) =>
+      Array<IncidentStatus>(25).fill(status);
+    const timelines: [IncidentStatus[], IncidentStatus[]][] = [
+      [['draft', ...many('resolved')], []],
+      [
+        [...many('draft'), 'investigating', 'resolved'],
+        ['investigating', 'resolved'],
+      ],
+      // No command writes a draft's entry after a public one.
+      [['investigating', ...many('draft')], ['investigating']],
+    ];
+    const ids = await insertIncidents(
+      operator.orgId,
+      timelines.map(([entries]) => ({
+        title: 'made up',
+        startedAt: '2026-01-01T00:00:00Z',
+        resolvedAt: '2026-01-02T00:00:00Z',
+        entries,
+      })),
+    );
+
+    for (const [index, [, shown]] of timelines.entries()) {
+      await draft(operator, { incidentId: ids[index] });
+      assert.deepEqual(
+        dataOf(fake.requests[index]).timeline.map(
+          (entry: { status: IncidentStatus }) => entry.status,
+        ),
+        shown,
+      );
+    }
   });
 
   for (const [kind, message] of [
