@@ -128,6 +128,34 @@ describe('Story 2.15: transition due maintenance automatically', () => {
     assert.ok(ids.includes(orgBId));
   });
 
+  it('lists the one that has existed longer first, then by id', async () => {
+    // Neither the order of the ids nor the one in which they are stored.
+    const [oldest, first, second] = [`${tag}-z`, `${tag}-m`, `${tag}-n`];
+    const made = [
+      { id: second, createdAt: new Date('2001-01-02T00:00:00Z') },
+      { id: first, createdAt: new Date('2001-01-02T00:00:00Z') },
+      { id: oldest, createdAt: new Date('2001-01-01T00:00:00Z') },
+    ];
+    try {
+      for (const { id, createdAt } of made) {
+        await sql`
+          insert into "organization" ("id", "name", "slug", "createdAt")
+          values (${id}, ${id}, ${id}, ${createdAt})
+        `;
+      }
+      const ids = await listOrganizationIds();
+
+      assert.deepEqual(
+        ids.filter((id) => made.some((one) => one.id === id)),
+        [oldest, first, second],
+      );
+    } finally {
+      for (const { id } of made) {
+        await sql`delete from "organization" where "id" = ${id}`;
+      }
+    }
+  });
+
   it('starts a due window, and follows an edit to what it covers', async () => {
     // The chain through the product's own paths: the worker's transition, the
     // maintenance.started it emits, the recomputation that follows, then an

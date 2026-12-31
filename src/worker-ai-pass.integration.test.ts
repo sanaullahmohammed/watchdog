@@ -901,6 +901,7 @@ describe('the three tries', () => {
     ],
   ] as const) {
     it(`count a failure without a call, where ${label}`, async () => {
+      const tuesday = addDays(monday, 1);
       const bad = await newOrg();
       const good = await newOrg();
       const history = repositories().weekHistoryRepository;
@@ -913,13 +914,28 @@ describe('the three tries', () => {
           await pass([bad, good]);
           assert.deepEqual(await weeksOf(good), [day(0)]);
           assert.equal(said(PASS_FAILED, bad).length, 1);
-          assert.equal((await progressOf(bad))?.attempts, 1);
+          assert.deepEqual(await progressOf(bad), {
+            week: day(0),
+            attempts: 1,
+            next: iso(monday, '02:00:00.000'),
+          });
 
+          // Nothing is tried, so nothing fails.
+          at(monday, '01:59:59.999');
+          await pass([bad]);
           at(monday, '02:00:00.000');
           await assert.rejects(pass([bad]), {
             message: 'every organization failed (1)',
           });
-          at(addDays(monday, 1), '02:00:00.000');
+          assert.deepEqual(await progressOf(bad), {
+            week: day(0),
+            attempts: 2,
+            next: iso(tuesday, '02:00:00.000'),
+          });
+
+          at(tuesday, '01:59:59.999');
+          await pass([bad]);
+          at(tuesday, '02:00:00.000');
           await assert.rejects(pass([bad]));
         },
       );

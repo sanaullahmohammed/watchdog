@@ -87,6 +87,35 @@ describe('the connection check', () => {
     }
   });
 
+  it('sends one incident, which is made up in its code, and no other', async () => {
+    const fake = new FakeLlmProvider(() => DRAFT);
+    await check(fake);
+
+    const [, sent, ...more] = fake.requests[0].messages;
+    assert.deepEqual(more, []);
+    assert.equal(sent.role, 'user');
+    // Word for word, so that nothing of anybody's can come to stand in it.
+    const incident = {
+      title: 'Checkout requests are failing',
+      status: 'investigating',
+      impact: 'major',
+      startedAt: '2026-01-05T09:12:00Z',
+      timeline: [
+        {
+          status: 'investigating',
+          message: 'We are looking into failed payments at checkout.',
+          at: '2026-01-05T09:20:00Z',
+        },
+      ],
+      services: [
+        { serviceId: 'service-1', name: 'Checkout', status: 'major_outage' },
+        { serviceId: 'service-2', name: 'Search', status: 'operational' },
+      ],
+      note: 'A bad configuration change was rolled back at 09:31.',
+    };
+    assert.equal(sent.content, `Incident data:\n${JSON.stringify(incident)}`);
+  });
+
   it('exits 1 on the wrong shape and still prints the tokens', async () => {
     for (const answer of [
       { ...DRAFT, status: 'fixed' },

@@ -1,6 +1,6 @@
 # WatchDog
 
-WatchDog is a self-hosted, multi-tenant status page platform for teams that want Statuspage-style service visibility without handing core operations to a managed SaaS. Organizations manage services, incidents, scheduled maintenance, endpoint monitoring, public status pages, and notifications from one backend-first application that runs locally through Docker Compose. Human-gated AI assistance is planned.
+WatchDog is a self-hosted, multi-tenant status page platform for teams that want Statuspage-style service visibility without handing core operations to a managed SaaS. Organizations manage services, incidents, scheduled maintenance, endpoint monitoring, public status pages, and notifications from one backend-first application that runs locally through Docker Compose. Human-gated AI assistance is built in and uses your own Azure AI Foundry key.
 
 ## Current status
 
