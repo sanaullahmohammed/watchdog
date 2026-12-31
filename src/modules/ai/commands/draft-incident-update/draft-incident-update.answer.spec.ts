@@ -360,8 +360,9 @@ describe('a hidden service that the message names', () => {
 
   it('is not found inside a word, apart, or in another order', () => {
     for (const message of [
-      'Billing databases are down.',
       'Rebilling database',
+      'Billing is slow.',
+      'Our databases are slow.',
       'Billing and the database',
       'database billing',
       '',
@@ -390,6 +391,219 @@ describe('a hidden service that the message names', () => {
       hiddenServiceCaveats('決算が済みました。', contextOf([service('決済')])),
       [],
     );
+  });
+
+  /** Rows are [hidden service, message, public service]. The messages warned of. */
+  const reported = (
+    table: readonly (readonly [string, string, string?])[],
+  ): string[] =>
+    table
+      .filter(
+        ([name, message, shown]) =>
+          hiddenServiceCaveats(
+            message,
+            contextOf([service(name)], shown ? [other(shown, true)] : []),
+          ).length > 0,
+      )
+      .map(([, message]) => message);
+  const messagesOf = (table: readonly (readonly [string, string, string?])[]) =>
+    table.map(([, message]) => message);
+
+  it('is found with an ending, as many languages write it', () => {
+    const table = [
+      ['Gateway', 'Both Gateways are slow.'],
+      ['Gateway', "The Gateways' queues are full."],
+      ['Gateway', 'Our gateway’s queue is full.'],
+      ['Search', 'Some searches fail.'],
+      ['Directory', 'Our directories are slow.'],
+      ['API', 'Our APIs are slow.'],
+      ['DB', 'Both DBs are down.'],
+      ['Billing database', 'Billing databases are down.'],
+      ['Gateway Europe', 'Gateways Europe and Asia are slow.'],
+      ['Shop', 'Der Shopserver ist langsam.'],
+      ['Billing', 'Der Billing-Dienst ist langsam.'],
+      ['Billing', 'Der Billingdienst ist langsam.'],
+      ['Billing', 'Die Fehler des Billings sind behoben.'],
+      ['Login', 'Die Loginfunktion ist gestört.'],
+      ['Datenbank', 'Die Datenbanken sind langsam.'],
+      ['Gateway', 'Gatewayen är långsam.'],
+      ['Billing', 'Billingul este lent.'],
+      ['Fatura', 'Faturada sorun var.'],
+      ['Fatura', 'Faturalarımızda sorun var.'],
+      ['Billing', "Billing'de sorun var."],
+      ['Billing', 'Billingissä on häiriö.'],
+      ['API', 'API:ssa on häiriö.'],
+      ['Billing', 'A Billingben hiba van.'],
+      ['Billing', 'Problem z Billingiem.'],
+      ['Strona', 'Awaria strony.'],
+      ['Pagamento', 'I pagamenti sono lenti.'],
+      ['Биллинг', 'В работе Биллинга сбой.'],
+      ['Оплата', 'Сбой оплаты.'],
+      ['База', 'Сбой базы.'],
+      ['Сеть', 'Сбой сети.'],
+      ['Авторизация', 'Сбой авторизации.'],
+      ['Билинг', 'Билингът е бавен.'],
+      ['Πληρωμή', 'Οι πληρωμές καθυστερούν.'],
+      ['Billing', 'Billingnya lambat.'],
+      ['Billing', 'Billingஇல் பிழை.'],
+    ] as const;
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  it('is found with an ending in place of its last vowel, whichever that is', () => {
+    const table = [
+      ...[...'аеёиоуыэюяьйіїє'].map((last) => [last, 'Назв', 'ам', 'ом']),
+      ...[...'αεηιουωάέήίόύώ'].map((last) => [last, 'Αγορ', 'ας', 'ων']),
+    ].map(([last = '', stem = '', one = '', other = '']) => [
+      stem + last,
+      stem + (one.startsWith(last) ? other : one),
+    ]) as [string, string][];
+    assert.equal(table.length, 29);
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  it('is found in Korean, which ties its particles to the word', () => {
+    const table = [
+      ['결제', '결제 서비스가 느립니다.'],
+      ['결제', '결제를 복구 중입니다.'],
+      ['결제 서비스', '결제서비스가 느립니다.'],
+      ['Billing', 'Billing이 느립니다.'],
+      ['API', 'API가 느립니다.'],
+    ] as const;
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  it('is found behind the letters that Hebrew and Arabic join to its front', () => {
+    const table = [
+      ['חיוב', 'יש תקלה בחיוב.'],
+      ['חיוב', 'מעבר לחיוב.'],
+      ['חיוב', 'הודעה מהחיוב.'],
+      ['חיוב', 'וכשהחיוב תוקן.'],
+      ['מסד נתונים', 'מסד הנתונים איטי.'],
+      ['Billing', 'יש תקלה בBilling.'],
+      ['فوترة', 'الفوترة بطيئة.'],
+      ['فوترة', 'والفوترة بطيئة.'],
+      ['فوترة', 'فالفوترة بطيئة.'],
+      ['فوترة', 'الدفع كالفوترة بطيء.'],
+      ['فوترة', 'هناك مشكلة وبالفوترة.'],
+      ['الفوترة', 'هناك مشكلة بالفوترة.'],
+      ['دفع', 'هناك مشكلة في الدفع.'],
+      ['الفوترة', 'تحديث للفوترة.'],
+      ['الفوترة', 'تحديث وللفوترة.'],
+      ['الفوترة', 'تحديث فللفوترة.'],
+    ] as const;
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  it('is found although a Hebrew letter looks different at the end', () => {
+    const table = [
+      ['תהליך', 'התהליכים איטיים.'],
+      ['תשלום', 'התשלומים נכשלים.'],
+      ['חשבון', 'כל החשבונות איטיים.'],
+      ['צירוף', 'הצירופים נכשלים.'],
+      ['אילוץ', 'האילוצים השתנו.'],
+    ] as const;
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  it('is not found in another word that begins or ends like it', () => {
+    assert.deepEqual(
+      reported([
+        ['Report', 'Some customers reported errors. Reporting works.'],
+        ['Monitor', 'We are monitoring the fix.'],
+        ['Queue', 'Jobs are queued.'],
+        ['Connect', 'Connections fail. The connection is slow.'],
+        ['Connect', 'Connectivity is back.'],
+        ['Connect', 'Connectivities differ.'],
+        ['Major', 'The majority of requests works.'],
+        ['Author', 'The authorities know.'],
+        ['X', 'The XS plan is slow.'],
+        ['Gateway', 'Gateway2 is slow.'],
+        ['Directory', 'The director approves.'],
+        ['Promo', 'We will promptly reply.'],
+        ['Deploy', 'A deployment caused it. All deployments wait.'],
+        ['Bill', 'The billings are late.'],
+        ['App', 'It appears that the fix applies.'],
+        ['DB', 'dbt runs again.'],
+        ['Web', 'Our website works.'],
+        ['Store', 'The storage is slow.'],
+        ['Mail', 'Emails are delayed.'],
+        ['Shop', 'The workshop is over.'],
+        ['Cluster1', 'Cluster10 and Cluster1b are slow.'],
+        ['Tier 1', 'Tier 10 is slow.'],
+        ['דף', 'הדף איטי.'],
+        ['חיוב', 'וכשמהחיוב תוקן.'],
+        ['فوترة', 'وبالكفوترة بطيء.'],
+      ]),
+      [],
+    );
+  });
+
+  it('is not reported where a name that the page shows is in the plural', () => {
+    assert.deepEqual(
+      reported([
+        ['API', 'The Public APIs are down.', 'Public API'],
+        ['Gateway', 'Our Gateways are slow.', 'Gateways'],
+        ['Check', 'Checkouts are slow.', 'Checkout'],
+        ['Search', 'The public searches fail.', 'Public Search'],
+        ['Directory', 'The public directories fail.', 'Public Directory'],
+        ['결제', '결제 서비스가 느립니다.', '결제 서비스'],
+      ]),
+      [],
+    );
+    const table = [
+      ['API', 'The Public APIs and other APIs are down.', 'Public API'],
+      ['Checkout database', 'The checkout databases are down.', 'Checkout'],
+    ] as const;
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  it('is reported where another word begins like a name that the page shows', () => {
+    const table = [
+      ['API', 'The Postgres API is down.', 'Post API'],
+      ['API', 'The database API is down.', 'Data API'],
+      ['API', 'The API 2s timeout is gone.', 'API 2'],
+      ['Service', 'The authorization service fails.', 'Auth Service'],
+      ['Director', 'The directors are slow.', 'Directory'],
+      ['Стран', 'Страны недоступны.', 'Страна'],
+    ] as const;
+    assert.deepEqual(reported(table), messagesOf(table));
+  });
+
+  // Whoever finds a way moves the line up.
+  it('is missed in the forms that letters alone do not show', () => {
+    assert.deepEqual(
+      reported([
+        ['Laskutus', 'Laskutuksessa on häiriö.'],
+        ['Zugang', 'Die Zugänge sind gestört.'],
+        ['Abrechnung', 'Die Kundenabrechnung ist langsam.'],
+        ['Payments', 'The payment service is slow.'],
+        ['Status Page', 'The StatusPage is slow.'],
+        ['Billing', 'Die Abrechnung ist langsam.'],
+      ]),
+      [],
+    );
+  });
+
+  it('is looked for among many long names without a long wait', () => {
+    const letters = 'абвгдежзийклмнопрстуфхцчшщъыьэюя';
+    const words = (first: number, step: number, count: number) =>
+      Array.from({ length: count }, (_, i) => (first + i * step) % 28)
+        .map((at) => letters.slice(at, at + 4))
+        .join(' ');
+    const names = Array.from({ length: 1_000 }, (_, i) =>
+      words(i % 28, 1 + Math.floor(i / 28), 24),
+    );
+    const before = process.cpuUsage();
+    hiddenServiceCaveats(
+      words(0, 1, 800),
+      contextOf(
+        names.slice(500).map((name) => service(name)),
+        names.slice(0, 500).map((name) => other(name, true)),
+      ),
+    );
+    const { user, system } = process.cpuUsage(before);
+    assert.ok(user + system < 2_000_000, `${user + system} µs`);
   });
 
   it('is found although the name or the message has characters nobody sees', () => {
