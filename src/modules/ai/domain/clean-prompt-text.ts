@@ -22,17 +22,24 @@ const SECRET = '[secret removed]';
 const JSON_ESCAPE = String.raw`(?:[bfnrt]|u[0-9a-f]{4})`;
 
 /**
- * Characters without a width that `\s` does not count: the zero-width space,
- * non-joiner and joiner, and the word joiner. Beside a label they are blanks.
- * In a word of some scripts and in an emoji they mean something, and stay.
+ * Characters that nobody sees, by Unicode's own list: the soft hyphen, the
+ * zero-width space, those that set the direction of a text and more. Beside a
+ * label they are blanks. In a word of some scripts and in an emoji they mean
+ * something, and stay. A pattern that holds them needs the flag `u`.
  */
-const NO_WIDTH = String.raw`\u200B-\u200D\u2060`;
+const NO_WIDTH = String.raw`\p{Default_Ignorable_Code_Point}`;
 
 /**
- * A blank within a line: what `\s` counts but the line breaks, a character
- * without a width, and a tab as JSON text writes it, `\t`.
+ * What ends a word within a line: what `\s` counts but the line breaks and
+ * U+FEFF, which nobody sees, and a tab as JSON text writes it, `\t`.
  */
-const BLANK = String.raw`(?:[^\S\n\v\f\r\u2028\u2029]|[${NO_WIDTH}]|\\t)`;
+const SPACE = String.raw`(?:[^\S\n\v\f\r\u2028\u2029\uFEFF]|\\t)`;
+
+/**
+ * A blank within a line: a space, or a character that nobody sees. The two have
+ * none in common, or a run of them could be read in ever more ways.
+ */
+const BLANK = `(?:${SPACE}|[${NO_WIDTH}])`;
 
 /** What ends a line, also as JSON text writes it. */
 const LINE_BREAK = String.raw`(?:[\n\v\f\r\u2028\u2029]|\\(?:[nrf]|u000b))`;
@@ -67,6 +74,10 @@ type Rule = {
 const isOrdinary = (word: string | undefined) =>
   word !== undefined && /^(?:[A-Za-z]?[a-z]*|\d{1,4})[.!?)]*$/.test(word);
 
+/** The same behind formatting, maybe with formatting of its own: `**expired**`. */
+const isOrdinaryFormatted = (word: string | undefined) =>
+  isOrdinary(word?.replace(/^[*_~`(]{1,3}|[*_~`]{1,3}(?=[.!?)]*$)/g, ''));
+
 /** What the first word below a label looks like where the line is plain speech. */
 const SPEECH: readonly RegExp[] = [
   // A word with a capital only at its start, maybe with a second part in small
@@ -97,18 +108,26 @@ const unlessOrdinary =
  */
 const SECRET_VALUE = String.raw`(?![{}]|(?<=["']):|(?<!["'])[${NO_WIDTH}])[^\s"'\\,;&[\]]*[^\s"'\\,;&[\]}${NO_WIDTH}]`;
 
+/** Tags that end formatting. One that starts it could be a secret: `<x9y>`. */
+const END_TAG = String.raw`(?:</[a-z][a-z\d]{0,9}>){1,3}`;
+
 /**
  * Formatting that ends a label's line after its separator, and is no value:
  * `**Password:**`, a code block, a text on the lines below in YAML (`|`), `<br>`.
  */
-const LINE_END = String.raw`(?:[*_\x60]{1,2}|\x60{3}[a-z]{0,20}|[|>][+\-\d]{0,2}|<br ?/?>)${BLANK}*${LINE_BREAK}`;
+const LINE_END = String.raw`(?:[*_~\x60]{1,2}|\x60{3}[a-z]{0,20}|[|>][+\-\d]{0,2}|<br ?/?>|${END_TAG})${BLANK}*${LINE_BREAK}`;
 
 /**
- * What stands before a text on its line: a run of signs such as `-`, `=>` or an
- * emoji, but no letter, digit, quote, backslash, bracket or `, ; & :`, a number
- * or a box of a list, or the line that opens a block of code.
+ * A sign such as `-`, `(` or an emoji, but no quote, backslash, square or curly
+ * bracket and none of `, ; & :`.
  */
-const MARK = String.raw`(?:[^\p{L}\p{N}\s"'\\,;&:{}[\]${NO_WIDTH}]+|\x60{3}[a-z]{1,20}|\d{1,3}[.)]|\[[ x]\])(?=${BLANK}|${LINE_BREAK})`;
+const SIGN = String.raw`[^\p{L}\p{N}\s"'\\,;&:{}[\]${NO_WIDTH}]`;
+
+/**
+ * What stands before a text on its line: a run of signs, a number or a box of a
+ * list, or the line that opens a block of code.
+ */
+const MARK = String.raw`(?:${SIGN}+|\x60{3}[a-z]{1,20}|\d{1,3}[.)]|\[[ x]\])(?=${BLANK}|${LINE_BREAK})`;
 
 /**
  * A name that is a label itself: `token:`, `api_key =`, `"api_key":`, `KEY="x"`.
@@ -117,14 +136,64 @@ const MARK = String.raw`(?:[^\p{L}\p{N}\s"'\\,;&:{}[\]${NO_WIDTH}]+|\x60{3}[a-z]
  */
 const LABEL = String.raw`(?:\\?["'])?[A-Za-z_.\-]{1,64}(?::(?![^\s"'\\,;&[\]])|=(?:${BLANK}*\[|\\?["'](?:\[|[^\s"'\\,;&\]}:]))|(?:\\?["']${BLANK}*|${BLANK}+)[:=])`;
 
-/** What stands between a separator and a value on the same line. */
-const SAME_LINE = `${BLANK}*(?!${LINE_END})`;
+/** The labels of passwords, and those of other secrets. */
+const PASSWORD_LABEL = 'pass(?:word|wd|phrase|code)s?|pwd';
+const OTHER_LABEL = String.raw`(?:secret|token|credential|signature|(?:api|access|private|secret|account|auth)(?:[_-]|${BLANK}*)key)s?|\bsig`;
+const ANY_LABEL = `${PASSWORD_LABEL}|${OTHER_LABEL}|authorization|cookie`;
+
+/** What ends the formatting of a word: the second half of `**x**` or `<b>x</b>`. */
+const CLOSING = String.raw`(?:[*_~\x60]{1,3}|${END_TAG})`;
+
+/** The same between a label and its separator, if it is there: `**Password**:`. */
+const CLOSED = `(?:${CLOSING}${BLANK}*)?`;
+
+/**
+ * Formatting between a separator and a value on the same line, and the blanks
+ * or the quote behind it: `**Password:** x`, `password=>'x'`, the next cell of a
+ * table, an emoji. More than three signs are a value, and so are `***`, `...` and
+ * `…`: they stand for a secret that somebody hid.
+ */
+const FORMATTING = String.raw`(?!\*{3}|\.{3}|…)(?:(?:(?:${SIGN}|:)[${NO_WIDTH}]*){1,3}|${END_TAG})(?:${SPACE}${BLANK}*|(?=\\?["']))`;
+
+/**
+ * A label of a secret where a value could stand: `API key:`, `**Password:**`,
+ * `DB_TOKEN:`. What stands behind it is its own value. At least `before`
+ * characters other than formatting stand in front of it in the same word.
+ */
+const secretLabel = (before: 0 | 1) =>
+  String.raw`[*_~\x60]{0,3}(?:\\?["'])?(?![*_~\x60])[^\s"'\\,;&:={}[\]${NO_WIDTH}]{${before},64}(?:${ANY_LABEL})(?:\\?["'])?${BLANK}*${CLOSED}[:=]${CLOSING}?(?![^\s"'\\,;&[\]])`;
+const SECRET_LABEL = secretLabel(0);
+
+/**
+ * The same at the end of a word, which may be a secret itself: `Sup3r-Secret:`.
+ * Of several in a row it is the last one.
+ */
+const NAMED_LABEL = `${secretLabel(1)}(?!${BLANK}*(?:${FORMATTING})*${secretLabel(1)})`;
+
+/**
+ * Where a value starts: not where the line ends, not at the edge of a cell, and
+ * not at formatting with more behind it.
+ */
+const VALUE_STARTS = String.raw`(?!${LINE_END}|\|(?![^\s"'\\,;&[\]])|${FORMATTING}(?:\\?["'])?(?:\[|${SECRET_VALUE}))`;
+
+/** What stands between a label and a value on the same line. */
+const SAME_LINE = `[:=]${BLANK}*${VALUE_STARTS}`;
+
+/** A separator with all formatting around it, up to a value on the same line. */
+const around = (separator: string) =>
+  `${CLOSED}${separator}${BLANK}*(?:${FORMATTING})*`;
+
+/**
+ * What stands between a label and a value with formatting between them. A label
+ * alone in its cell of a table is no value: `| Password: | | Role: | ops |`.
+ */
+const FORMATTED = String.raw`${around('[:=]')}${VALUE_STARTS}(?!(?=${LABEL}${BLANK}*\|)(?<=\|${BLANK}{0,64}))`;
 
 /**
  * What stands between a separator that ends its line and the first word below
  * it, unless that word is a label itself.
  */
-const NEXT_LINE = `${BLANK}*(?:${LINE_BREAK}|${LINE_END})(?:${BLANK}|${LINE_BREAK}|${MARK})*(?!${MARK}|${LABEL})`;
+const NEXT_LINE = `${BLANK}*(?:${FORMATTING})*(?:${LINE_BREAK}|${LINE_END})(?:${BLANK}|${LINE_BREAK}|${MARK})*(?!${MARK}|${LABEL})`;
 
 /**
  * A separator that ends its line. Where it is a `=`, a line such as `HOST=db` or
@@ -132,23 +201,23 @@ const NEXT_LINE = `${BLANK}*(?:${LINE_BREAK}|${LINE_END})(?:${BLANK}|${LINE_BREA
  * The name of a setting is all in capitals or all in small letters, which
  * base64 rarely is, and one `=` follows it.
  */
-const SEPARATOR_ABOVE = String.raw`(?::${NEXT_LINE}|=${NEXT_LINE}(?!(?-i:[A-Z][A-Z\d_.\-]{0,63}|[a-z][a-z\d_.\-]{0,63})=(?!=)))`;
+const SEPARATOR_ABOVE = String.raw`${CLOSED}(?::${NEXT_LINE}|=${NEXT_LINE}(?!(?-i:[A-Z][A-Z\d_.\-]{0,63}|[a-z][a-z\d_.\-]{0,63})=(?!=)))`;
 
-/** A value after a label, and what may stand around it: `password: x`, `token="x"`. */
-const valueAfter = (separator: string) =>
-  String.raw`((?:\\?["'])?)(${BLANK}*${separator})((?:\\?["'])?)(${SECRET_VALUE})`;
-
-/** The labels of passwords, and those of other secrets. */
-const PASSWORD_LABEL = 'pass(?:word|wd|phrase|code)s?|pwd';
-const OTHER_LABEL = String.raw`(?:secret|token|credential|signature|(?:api|access|private|secret|account|auth)(?:[_-]|${BLANK}*)key)s?|\bsig`;
+/**
+ * A value after a label, and what may stand around it: `password: x`, `token="x"`.
+ * It does not start at the label of a secret, whose value is its own, unless
+ * `start` says so.
+ */
+const valueAfter = (separator: string, start = `(?!${SECRET_LABEL})`) =>
+  String.raw`((?:\\?["'])?)(${BLANK}*${separator}${start})((?:\\?["'])?)(${SECRET_VALUE})`;
 
 /**
  * The value of an `Authorization` header, and the word before it, which is a
- * scheme or the first part of the secret.
+ * scheme or the first part of the secret, maybe with formatting of its own.
  */
 const authorization = (separator: string) =>
   new RegExp(
-    String.raw`(authorization((?:\\?["'])?)${BLANK}*${separator}((?:\\?["'])?))(?:([A-Za-z][\w-]*)${BLANK}+)?(${SECRET_VALUE})`,
+    String.raw`(authorization((?:\\?["'])?)${BLANK}*${separator}(?!${SECRET_LABEL})((?:\\?["'])?))(?:(${SIGN}{0,3}[A-Za-z][\w-]*)${CLOSING}?${BLANK}+)?(${SECRET_VALUE})`,
     'giu',
   );
 
@@ -226,7 +295,7 @@ const RULES: readonly Rule[] = [
     pattern: new RegExp(
       keyLine('BEGIN') +
         String.raw`(?:(?:(?!-----)[^"'\\]|\\[nrt])*${keyLine('END')}|(?:(?:[\s${NO_WIDTH}]|\\[nrt])*[A-Za-z0-9+/=]{16,})*)`,
-      'g',
+      'gu',
     ),
     replace: () => SECRET,
   },
@@ -245,11 +314,11 @@ const RULES: readonly Rule[] = [
     replace: () => EMAIL,
   },
   {
-    pattern: authorization(`[:=]${SAME_LINE}`),
+    pattern: authorization(SAME_LINE),
     replace: keepHeader(isOrdinary),
   },
   {
-    pattern: cookie(`:${SAME_LINE}`),
+    pattern: cookie(around(':')),
     replace: (match) => `${match[1]}${SECRET}`,
   },
   {
@@ -257,45 +326,31 @@ const RULES: readonly Rule[] = [
     pattern: new RegExp(
       wordStart(String.raw`\w`) +
         String.raw`(bearer|basic)(${BLANK}+)(?!(?:bearer|basic)${BLANK})([\w.~+/=\-]*[\w=])`,
-      'gi',
+      'giu',
     ),
     replace: unlessOrdinary((match) => `${match[1]}${match[2]}${SECRET}`),
   },
   {
     // Whatever follows a password label goes, ordinary word or not.
-    pattern: new RegExp(
-      `(${PASSWORD_LABEL})${valueAfter(`[:=]${SAME_LINE}`)}`,
-      'gi',
-    ),
+    pattern: new RegExp(`(${PASSWORD_LABEL})${valueAfter(SAME_LINE)}`, 'giu'),
     replace: keepLabel,
   },
   {
     // The value after the label of another secret.
-    pattern: new RegExp(
-      `(${OTHER_LABEL})${valueAfter(`[:=]${SAME_LINE}`)}`,
-      'gi',
-    ),
+    pattern: new RegExp(`(${OTHER_LABEL})${valueAfter(SAME_LINE)}`, 'giu'),
     replace: unlessOrdinary(keepLabel),
   },
-  {
-    // A run of 20 or more characters that looks like a key.
-    pattern: new RegExp(
-      wordStart(String.raw`\w+/\-`) + String.raw`[\w+/\-]{20,}`,
-      'g',
-    ),
-    replace: (match) => (looksLikeKey(match[0]) ? SECRET : match[0]),
-  },
-  // The same labels at the end of a line, with the value below. These run last,
-  // because the line below may hold a label that a rule above reads. An ordinary
-  // word there stays, below the label of a password too.
+  // The same labels at the end of a line, with the value below. These run after
+  // the rules above, because the line below may hold a label that one of those
+  // reads. An ordinary word there stays, below the label of a password too.
   {
     pattern: authorization(
-      `(?:${SEPARATOR_ABOVE}|[:=]${BLANK}*(?:bearer|basic|token)${NEXT_LINE})`,
+      `(?:${SEPARATOR_ABOVE}|${around('[:=]')}(?:bearer|basic|token)${NEXT_LINE})`,
     ),
     replace: keepHeader(isSpeech),
   },
   {
-    pattern: cookie(`:${NEXT_LINE}`),
+    pattern: cookie(`${CLOSED}:${NEXT_LINE}`),
     replace: (match) => `${match[1]}${SECRET}`,
   },
   {
@@ -304,6 +359,46 @@ const RULES: readonly Rule[] = [
       'giu',
     ),
     replace: unlessOrdinary(keepLabel, isSpeech),
+  },
+  // The same labels with formatting between them and the value, as in
+  // `**Password:** x`. These run after the rules above, because the word behind
+  // the formatting may hold a label that one of those reads.
+  {
+    pattern: new RegExp(`(${OTHER_LABEL})${valueAfter(FORMATTED)}`, 'giu'),
+    replace: unlessOrdinary(keepLabel, isOrdinaryFormatted),
+  },
+  {
+    pattern: new RegExp(`(${PASSWORD_LABEL})${valueAfter(FORMATTED)}`, 'giu'),
+    replace: keepLabel,
+  },
+  {
+    pattern: authorization(FORMATTED),
+    replace: keepHeader(isOrdinaryFormatted),
+  },
+  // A word that only ends like a label may be a secret, as in
+  // `Password: Sup3r-Secret:`. It goes too, once a value of its own is gone.
+  {
+    pattern: new RegExp(
+      `(${ANY_LABEL})${valueAfter(FORMATTED, `(?=${NAMED_LABEL})`)}`,
+      'giu',
+    ),
+    replace: keepLabel,
+  },
+  {
+    pattern: new RegExp(
+      `(${ANY_LABEL})${valueAfter(SEPARATOR_ABOVE, `(?=${NAMED_LABEL})`)}`,
+      'giu',
+    ),
+    replace: unlessOrdinary(keepLabel, isSpeech),
+  },
+  {
+    // A run of 20 or more characters that looks like a key. This runs last,
+    // because a label can look like one too.
+    pattern: new RegExp(
+      wordStart(String.raw`\w+/\-`) + String.raw`[\w+/\-]{20,}`,
+      'g',
+    ),
+    replace: (match) => (looksLikeKey(match[0]) ? SECRET : match[0]),
   },
 ];
 

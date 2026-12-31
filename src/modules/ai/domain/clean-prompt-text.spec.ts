@@ -421,6 +421,52 @@ const BELOW: readonly [string, string, string][] = [
     `Authorization:\n- ${GONE}`,
   ],
   ['as cookies', 'Cookie:\n  sid=abc; a=1', `Cookie:\n  ${GONE}`],
+  [
+    'after Bearer at the end of a bold header',
+    '**Authorization:** Bearer\nabc123DEF',
+    `**Authorization:** Bearer\n${GONE}`,
+  ],
+  [
+    'after a bold scheme',
+    'Authorization:\n**Token** abc123DEF',
+    `Authorization:\n${GONE}`,
+  ],
+  [
+    'after the end of two tags',
+    '<td><b>Password:</b></td>\n<td>hunter2</td>',
+    `<td><b>Password:</b></td>\n${GONE}`,
+  ],
+  [
+    'in a table with one column',
+    '| **Password:** |\n|---|\n| hunter2 |',
+    `| **Password:** |\n|---|\n| ${GONE} |`,
+  ],
+  ['after strokes', '~~Password:~~\nk-1', `~~Password:~~\n${GONE}`],
+  [
+    'after a bold label in a list',
+    'Credentials:\n- **db-password:** hunter2',
+    `Credentials:\n- **db-password:** ${GONE}`,
+  ],
+  [
+    'as cookies below a bold label',
+    '**Cookie**:\nsid=abc',
+    `**Cookie**:\n${GONE}`,
+  ],
+  [
+    'after a bold label of its own',
+    'Credentials:\n**Password:**\nhunter2',
+    `Credentials:\n**Password:**\n${GONE}`,
+  ],
+  [
+    'after a label of its own of two words',
+    'Credentials:\nAPI key:\nabc123DEF',
+    `Credentials:\nAPI key:\n${GONE}`,
+  ],
+  [
+    'after a label of its own with a digit',
+    'Secrets:\nS3_SECRET_KEY:\nk-1',
+    `Secrets:\n${GONE}\n${GONE}`,
+  ],
   // Three stars stand for a secret that somebody hid, not for formatting.
   [
     'which is hidden',
@@ -489,10 +535,202 @@ const NOT_BELOW: readonly [string, string][] = [
   ['the settings after empty ones', 'PASSWORD=\nTOKEN=\nS3_BUCKET=x9'],
   ['the line below a label with no separator', 'The password\nhunter2'],
   ['the setting after an empty header', 'AUTHORIZATION=\nDB_HOST=db1'],
+  ['a setting whose value is gone', 'Secrets:\nUSER=[email removed]'],
   ['a setting with a dotted name', 'db.password=\ndb.pool-size=9x'],
   ['words below Cookie', 'cookie:\nsettings are lost'],
+  ['words below a bold label', '**Token**:\nPlease reset it'],
   ['words below a header with Bearer', 'Authorization: Bearer\ntokens fail'],
   ['the line below other formatting', 'Password (**)\nhunter2'],
+];
+
+/** Formatting after the separator of a label, which stays. */
+const FORMATTING = [
+  ...['** ', '__ ', '* ', '_ ', '~~ ', '`\t', '**  ', '</b> '],
+  ...[
+    '</strong> ',
+    '</h2> ',
+    ' | ',
+    ' | | ',
+    '** | `` ',
+    ' - ',
+    ' -> ',
+    ' => ',
+  ],
+  ...[' → ', ' – ', ' $ ', ' 🔑 ', ' ⚠️ ', ' 👩\u200d💻 ', ': ', ' (!) '],
+];
+
+/** The end of formatting before the separator of a label. */
+const CLOSINGS = [
+  ...['**', '__', '*', '_', '***', '~~', '`', '** ', '</b>', '</strong> '],
+];
+
+/** Other texts with formatting around a label, and what they are cleaned to. */
+const FORMATTED: readonly [string, string, string][] = [
+  [
+    'in a row of a table',
+    '| User: | bob | Password: | hunter2 | Role: | ops |',
+    `| User: | bob | Password: | ${GONE} | Role: | ops |`,
+  ],
+  [
+    'in quotes after an arrow',
+    "'password' => 'hunter2'",
+    `'password' => '${GONE}'`,
+  ],
+  [
+    'in quotes that touch the formatting',
+    '**Password:** `"hunter2"` or **"hunter3"**',
+    `**Password:** \`"${GONE}"\` or **"hunter3"**`,
+  ],
+  [
+    'in quotes that touch an arrow',
+    "password=>'hunter2'",
+    `password=>'${GONE}'`,
+  ],
+  [
+    'in quotes after a comparison',
+    'if (token == "swordFish")',
+    `if (token == "${GONE}")`,
+  ],
+  [
+    'as stars in its place',
+    '**Password:** ****** changed on Monday',
+    `**Password:** ${GONE} changed on Monday`,
+  ],
+  ['as signs only', '**Password:** !! ', `**Password:** ${GONE} `],
+  ['with a hyphen', '**Token:** correct-horse', `**Token:** ${GONE}`],
+  [
+    'in capital letters',
+    '**Authorization:** MFRGGZDF',
+    `**Authorization:** ${GONE}`,
+  ],
+  [
+    'which a colon follows',
+    '**Password:** swordFish: change it',
+    `**Password:** ${GONE} change it`,
+  ],
+  [
+    'in a cell with a colon and more behind it',
+    '| Password: | swordfish: rotate it |',
+    `| Password: | ${GONE} rotate it |`,
+  ],
+  [
+    'in a cell of its own after bold',
+    '<td><b><i>Password:</i></b></td> <td>hunter2</td>',
+    `<td><b><i>Password:</i></b></td> ${GONE}`,
+  ],
+  [
+    'after a scheme',
+    '**Authorization:** Token abc123DEF',
+    `**Authorization:** ${GONE}`,
+  ],
+  [
+    'after a scheme that has a rule of its own',
+    '**Authorization**: Bearer abc123DEF',
+    `**Authorization**: Bearer ${GONE}`,
+  ],
+  [
+    'after a scheme in the same formatting',
+    'Authorization: `Bearer abc123DEF`',
+    `Authorization: ${GONE}`,
+  ],
+  [
+    'after a scheme with formatting of its own',
+    '**Authorization:** **Token** abc123DEF',
+    `**Authorization:** ${GONE}`,
+  ],
+  [
+    'as cookies, one of them with the name of a label',
+    '**Cookie:** token=abc; a=1',
+    `**Cookie:** ${GONE}`,
+  ],
+  [
+    'as cookies in a row of a table',
+    '| `Set-Cookie`: | sid=abc; a=1 |',
+    `| \`Set-Cookie\`: | ${GONE} |`,
+  ],
+  [
+    'after an empty cell and a label of two words',
+    '| Token: | | api key: | abc123DEF |',
+    `| Token: | | api key: | ${GONE} |`,
+  ],
+  [
+    'after an empty cell and a label with formatting',
+    '| **Token:** | | **Password:** | hunter2 |',
+    `| **Token:** | | **Password:** | ${GONE} |`,
+  ],
+];
+
+/** Texts whose first label is no label of a value, but the next one is. */
+const TWO_LABELS: readonly [string, string][] = [
+  ['Credentials: **Password:** hunter2', 'hunter2'],
+  ['Secrets: `API_KEY`: k-1', 'k-1'],
+  ['Secrets: ~~API_KEY~~ = k-1', 'k-1'],
+  ['Secrets: __API_KEY__: k-1', 'k-1'],
+  ['Token: api key: k-1', 'k-1'],
+  ['Authorization: Token: k-1', 'k-1'],
+  ['Password: Cookie: sid=abc', 'sid=abc'],
+  ['**Secrets:** **Authorization:** k-1', 'k-1'],
+  ['Secrets: "API key": "k-1"', 'k-1'],
+  ['Secrets: API key = k-1', 'k-1'],
+  ['Secrets: TOKEN= k-1', 'k-1'],
+];
+
+/**
+ * Texts with a name behind a label that ends like a label itself. It may be the
+ * secret, or the label of one, so both go: `~` stands for the placeholder.
+ */
+const NAMES: readonly [string, string][] = [
+  ['Password: Sup3r-Secret:', 'Password: ~'],
+  ['Password: top-secret: rotate it', 'Password: ~ rotate it'],
+  ['Password: Top-Secret = the old one', 'Password: ~ = the old one'],
+  ['**Password:** Sup3r-Secret: x', '**Password:** ~ x'],
+  ['Password:\nSup3r-Secret: x', 'Password:\n~ x'],
+  ['Password: hunter2my-token: abc', 'Password: ~ abc'],
+  ['Authorization: my-token: expired', 'Authorization: ~ expired'],
+  ['Authorization:\nXk9-token: abc', 'Authorization:\n~ abc'],
+  ['secret="QWJj-pwd="', 'secret="~"'],
+  ['Secrets: S3_SECRET_KEY: k-1', 'Secrets: ~ ~'],
+  ['Secrets: x-api-key = k-1', 'Secrets: ~ = ~'],
+  ['Secrets: DB_TOKEN= k-1', 'Secrets: ~ ~'],
+  ['Secrets: "api_token": "k-1"', 'Secrets: "~": "~"'],
+  ['Credentials: **db_password:** hunter2', 'Credentials: ~ ~'],
+  ['**Credentials:** admin/password: hunter2', '**Credentials:** ~ ~'],
+  ['Secrets: (token: k-1)', 'Secrets: ~ ~'],
+  ['Password: !secret: x', 'Password: ~ x'],
+  ['**Secrets:** my-token: x9-secret:', '**Secrets:** ~ ~'],
+  ['Password: Xk9-cookie: my-token: abc', 'Password: ~ ~ abc'],
+  // A label that looks like a key goes too, but after its value.
+  ['MyService1Prod2DbPassword: my-secret: x', '~: ~ x'],
+  ['MyService1Prod2DbPassword:\nhunter2', '~:\n~'],
+  ['Authorization: my-token: k-1', 'Authorization: ~ ~'],
+];
+
+/** Texts with formatting around a label in which nothing is a secret. */
+const NOT_FORMATTED: readonly [string, string][] = [
+  ['an ordinary word in bold after a token label', '**Token:** expired'],
+  ['a number after a bold label', '**API keys**: 3 of them'],
+  ['an ordinary word in a table', '| Token: | valid until Monday |'],
+  ['ordinary words after a bold header', '**Authorization:** required for all'],
+  ['words after a bold Cookie', '**Cookie:** settings are lost'],
+  ['the label after an empty cell', '| Password: | | Role: | ops |'],
+  ['a row of labels', '| Password: | Role: |'],
+  ['a quoted label after an empty cell', '| Password: |"Role": | ops |'],
+  ['an empty cell at the end of a row', '| Password: | |\n| Role: | ops |'],
+  ['a label in a wide table', `| Token: |${' '.repeat(9)}|    Role: | k-1 |`],
+  [
+    'a link after a bold label',
+    '**Password:** [the vault](https://x.example.com)',
+  ],
+  ['a comparison with an ordinary word', 'if (token === undefined)'],
+  ['a bold word after a bold label', '**Token:** **expired** on Monday'],
+  ['a bold number after a bold label', '**API keys:** **3** of them'],
+  ['words in brackets after a bold label', '**Token:** (see the vault)'],
+  ['bold words after a header', '**Authorization:** **not required**.'],
+  ['an empty cell at the end of a text', '| User: | bob |\n| Password: | |'],
+  ['a cell with a dash', '| Token: | - |'],
+  ['a text of YAML that is missing', 'password: |'],
+  ['a cleaned text with formatting', `**Password:** ${GONE}`],
+  ['a cleaned text with a quote', `'password' => '${GONE}'`],
 ];
 
 describe('cleanPromptText', () => {
@@ -598,6 +836,121 @@ describe('cleanPromptText', () => {
       assertCleaned(text, text);
     });
   }
+
+  it('reads over formatting between a label and its value', () => {
+    for (const label of ['Password', 'pwd', 'API keys', 'X-Sig', 'sEcret'])
+      for (const formatting of FORMATTING)
+        for (const separator of [':', '='])
+          assertCleaned(
+            `${label}${separator}${formatting}k-1`,
+            `${label}${separator}${formatting}${GONE}`,
+          );
+    for (const secret of SECRETS)
+      for (const label of ['**Token:** ', '| Secret: | '])
+        assertCleaned(`${label}${secret}`, `${label}${GONE}`);
+  });
+
+  it('reads over the end of formatting before a separator', () => {
+    for (const label of ['Password', 'token', 'API key', 'Authorization'])
+      for (const closing of CLOSINGS) {
+        for (const separator of [':', ': ', ' = ', ':** ', ': | '])
+          assertCleaned(
+            `${label}${closing}${separator}k-1`,
+            `${label}${closing}${separator}${GONE}`,
+          );
+        assertCleaned(
+          `${label}${closing}:\n- k-1`,
+          `${label}${closing}:\n- ${GONE}`,
+        );
+      }
+  });
+
+  it('takes any word behind formatting after the label of a password', () => {
+    for (const word of ['swordfish', 'Monday', '1234', 'été', '(old)'])
+      assertCleaned(
+        `**Password:** ${word} is it`,
+        `**Password:** ${GONE} is it`,
+      );
+  });
+
+  for (const [kind, text, cleaned] of FORMATTED) {
+    it(`takes out a secret behind formatting ${kind}`, () => {
+      assertCleaned(text, cleaned);
+    });
+  }
+
+  it('does not take the label of a secret for a value', () => {
+    for (const [text, secret] of TWO_LABELS)
+      assertCleaned(text, text.replace(secret, GONE));
+  });
+
+  it('takes out a name that ends like a label, and a value of its own', () => {
+    for (const [text, left] of NAMES)
+      assertCleaned(text, left.replaceAll('~', GONE));
+  });
+
+  for (const [kind, text] of NOT_FORMATTED) {
+    it(`keeps ${kind}`, () => {
+      assertCleaned(text, text);
+    });
+  }
+
+  it('takes a value that only begins like the label of a secret', () => {
+    assertCleaned('Password: token:swordfish', `Password: ${GONE}`);
+    assertCleaned('**Secret:** pwd:swordFish', `**Secret:** pwd:${GONE}`);
+  });
+
+  it('reads formatting after all other labels, so that no value is lost', () => {
+    // One of them would take the text up to the colon, a label included.
+    assertCleaned(
+      '**Credentials:** see:password: hunter2',
+      `**Credentials:** ${GONE} ${GONE}`,
+    );
+  });
+
+  it('takes signs for a value where they are no formatting', () => {
+    for (const [text, cleaned] of [
+      ['Password: ****** changed', `Password: ${GONE} changed`],
+      ['password=*** host=db1', `password=${GONE} host=db1`],
+      ['Password: ... is it', `Password: ${GONE} is it`],
+      ['Secret: … in the vault', `Secret: ${GONE} in the vault`],
+      ['Password: !@#$ is it', `Password: ${GONE} is it`],
+      ['Password: **', `Password: ${GONE}`],
+      ['Password: ** ', `Password: ${GONE} `],
+      ['Token: !#', `Token: ${GONE}`],
+      ['Password: <x9y> is it', `Password: ${GONE} is it`],
+      ['Password: *\u200bk-1', `Password: ${GONE}`],
+      ['"Password: **"', `"Password: ${GONE}"`],
+      ['Token: top-secret :)', `Token: ${GONE} :)`],
+    ] as const)
+      assertCleaned(text, cleaned);
+  });
+
+  it('takes out a secret that touches the next label', () => {
+    // Text that lost its line breaks when it was copied.
+    assertCleaned('Password: hunter2Token: abc', `Password: ${GONE} abc`);
+    assertCleaned('Password: hunter2Token: k-1', `Password: ${GONE} ${GONE}`);
+    assertCleaned('**Token:** k-1Secret: abc', `**Token:** ${GONE} abc`);
+  });
+
+  it('reads the characters that nobody sees as blanks beside a label', () => {
+    const invisible = Array.from({ length: 0xe1000 }, (_, code) => code)
+      .map((code) => String.fromCodePoint(code))
+      .filter((c) => /\p{Default_Ignorable_Code_Point}/u.test(c));
+    for (const c of '\u00ad\u034f\u180e\u200e\u202e\u2066\ufe0f\ufeff\u{e0020}')
+      assert.ok(invisible.includes(c));
+    // Of the 4,096 from U+E0000 on, a tenth will do.
+    for (const c of invisible.filter((_, i) => i < 200 || i % 10 === 0))
+      for (const [text, cleaned] of [
+        [`password${c}: hunter2`, `password${c}: ${GONE}`],
+        [`password:${c}hunter2${c}`, `password:${c}${GONE}${c}`],
+        [`**Token:**${c} k-1`, `**Token:**${c} ${GONE}`],
+        [`Bearer${c}abc123DEF`, `Bearer${c}${GONE}`],
+        [`token:${c}expired`, `token:${c}expired`],
+        [`Ab${c}c 12${c}3`, `Ab${c}c 12${c}3`],
+      ])
+        assertCleaned(text, cleaned);
+  });
 
   for (const [kind, c] of NO_WIDTH) {
     it(`reads ${kind} as a blank beside a label, not inside a value`, () => {
@@ -773,6 +1126,17 @@ describe('cleanPromptText on random texts', () => {
     '\u2028',
     '\r\n',
     'Password:\n',
+    '**',
+    ':** ',
+    '**: ',
+    ' | ',
+    '-> ',
+    '</b> ',
+    '*** ',
+    'my-token: ',
+    'S3_KEY= ',
+    '\u200e',
+    '\ufe0f',
     'secrets: **\n- ',
     'TOKEN=\n',
     'Authorization: Bearer\n',
@@ -886,6 +1250,19 @@ describe('cleanPromptText on hostile texts', () => {
     ['blanks after a scheme', `authorization:\na${' '.repeat(SIZE)}`],
     ['blanks below Cookie', `cookie:\n${'\u200b'.repeat(SIZE)}`],
     ['labels with nothing below them', 'password:\n'.repeat(SIZE / 10)],
+    ['stars after a label', `token:${'** '.repeat(SIZE / 3)}x: `],
+    ['empty cells before a label', `token: ${'| '.repeat(SIZE / 2)}key: `],
+    ['tags after a label', `password:${'</b> '.repeat(SIZE / 5)}{`],
+    ['blanks after a cell', `token: | ${' '.repeat(SIZE)}x: `],
+    ['blanks after bold', `password**${' '.repeat(SIZE)}`],
+    ['one more invisible blank', `password:${'\ufeff'.repeat(SIZE)}{`],
+    ['names after a label', `token: ${'a_'.repeat(SIZE / 2)}`],
+    ['names that end like a label', 'token: my_token: '.repeat(SIZE / 17)],
+    ['tags that touch', `password:${'</b>'.repeat(SIZE / 4)}`],
+    ['formatting before a line break', `password: ${'- '.repeat(SIZE / 2)}\n`],
+    ['labels in bold', '**token:** '.repeat(SIZE / 11)],
+    ['cells after Cookie', `cookie:${'| '.repeat(SIZE / 2)}`],
+    ['cells after Authorization', `authorization:${'| '.repeat(SIZE / 2)}`],
     ['empty settings', 'TOKEN=\n'.repeat(SIZE / 7)],
   ];
 
