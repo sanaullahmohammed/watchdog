@@ -99,5 +99,30 @@ export default function aiDraftRepository() {
       `;
       return row.id;
     },
+
+    /**
+     * Deletes the oldest 1,000 drafts written more than `days` times 24 hours
+     * ago that no entry and no postmortem version names, and says how many.
+     */
+    async deleteUnused(tx: TenantTransaction, days: number): Promise<number> {
+      // `any(array(...))`, because Postgres can turn `in` into a join that
+      // compares every row with every row. Hours, because it counts days by
+      // the session's time zone, whose clocks may have changed.
+      const { count } = await tx.sql`
+        delete from ai_drafts where id = any(array(
+          select d.id from ai_drafts d
+          where d.created_at < now() - ${days} * interval '24 hours'
+            and not exists (
+              select 1 from incident_updates u where u.ai_draft_id = d.id
+            )
+            and not exists (
+              select 1 from postmortems p where p.ai_draft_id = d.id
+            )
+          order by d.created_at
+          limit 1000
+        ))
+      `;
+      return count;
+    },
   };
 }

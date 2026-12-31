@@ -19,6 +19,7 @@ import {
   aiCounts,
   deleteAiCounts,
   digestProgress,
+  insertAiDraft,
   setAiCount,
   setDigestProgress,
   setWorkerCalls,
@@ -164,6 +165,7 @@ beforeEach(() => {
       deploymentName: 'made-up-deployment',
     },
     dailyCalls: { perPerson: 20, perOrganization: 40, total: 100 },
+    draftRetentionDays: 90,
   });
 });
 
@@ -1397,7 +1399,7 @@ describe('what goes wrong', () => {
     assert.equal(await workerCalls(monday), 0);
   });
 
-  it('does nothing on a server without AI', async () => {
+  it('writes no digest on a server without AI', async () => {
     const org = await newOrg();
     const { cradle } = bare.diContainer;
     const reads = [
@@ -1419,6 +1421,97 @@ describe('what goes wrong', () => {
     assert.equal(await progressOf(org), undefined);
     await pass([org]);
     assert.deepEqual(await weeksOf(org), [day(0)]);
+  });
+});
+
+describe('the retention beside the digest', () => {
+  const PRUNE_FAILED = 'AI draft prune failed for organization';
+
+  /** A digest that nobody used, older than the setting, of `week`. */
+  const oldDigest = ({ orgId }: Org, week = day(-70)) =>
+    insertAiDraft(orgId, {
+      kind: 'weekly_digest',
+      week_start: week,
+      created_at: sql`now() - 91 * interval '24 hours'`,
+    });
+
+  /** Every deletion of this organization's drafts fails. */
+  function failDeletion({ orgId }: Org) {
+    const { aiDraftRepository } = app.diContainer.cradle;
+    const { deleteUnused } = aiDraftRepository;
+    return mock.method(
+      aiDraftRepository,
+      'deleteUnused',
+      async (...args: Parameters<typeof deleteUnused>) => {
+        if (args[0].orgId === orgId) throw new Error('made up');
+        return deleteUnused(...args);
+      },
+    );
+  }
+
+  it('deletes old drafts and writes the digest in one visit', async () => {
+    const org = await newOrg();
+    await oldDigest(org);
+
+    await pass([org]);
+
+    assert.deepEqual(await weeksOf(org), [day(0)]);
+  });
+
+  it('writes the digest where the deletion fails, there and in the next organization', async () => {
+    const failing = await newOrg();
+    const next = await newOrg();
+    await oldDigest(failing);
+    await oldDigest(next);
+    const failed = failDeletion(failing);
+    try {
+      await pass([failing, next]);
+      assert.deepEqual(await weeksOf(failing), [day(-70), day(0)]);
+      assert.deepEqual(await weeksOf(next), [day(-70)]);
+
+      await pass([failing, next]);
+      assert.deepEqual(await weeksOf(next), [day(0)]);
+    } finally {
+      failed.mock.restore();
+    }
+    assert.deepEqual(
+      said(PRUNE_FAILED, failing).map(({ level }) => level),
+      [50],
+    );
+  });
+
+  it('deletes old drafts where the digest fails', async () => {
+    const org = await newOrg();
+    await oldDigest(org);
+    const reading = mock.method(
+      app.diContainer.cradle.weekHistoryRepository,
+      'find',
+      async () => {
+        throw new Error('made up');
+      },
+    );
+    try {
+      await assert.rejects(pass([org]), {
+        message: 'every organization failed (1)',
+      });
+    } finally {
+      reading.mock.restore();
+    }
+
+    assert.deepEqual(await weeksOf(org), []);
+    assert.equal(said(PASS_FAILED, org).length, 1);
+    assert.equal(fake.requests.length, 0);
+  });
+
+  it('does not write a deleted digest again', async () => {
+    const org = await newOrg();
+    await oldDigest(org, day(0));
+    await setProgress(org, day(0), 1, null);
+
+    await pass([org]);
+
+    assert.deepEqual(await weeksOf(org), []);
+    assert.equal(fake.requests.length, 0);
   });
 });
 
