@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-06-2026 12:00
-last_updated: 12-30-2026 15:11
+last_updated: 12-31-2026 08:41
 project: watchdog
 project_key: NOKEY
 tracking_system: file-system
@@ -113,7 +113,7 @@ development_status:
   6-10-prove-subscribe-to-unsubscribe-end-to-end: done
   epic-6-retrospective: done
 
-  epic-7: in-progress
+  epic-7: done
   7-1-reach-the-ai-provider-through-our-own-port: done
   7-2-switch-ai-on-for-an-organization: done
   7-3-one-gate-for-every-ai-call: done
@@ -128,7 +128,7 @@ development_status:
   7-12-draft-a-weekly-digest-on-request: done
   7-13-write-the-weekly-digest-on-mondays: done
   7-14-delete-old-drafts-and-counts: done
-  epic-7-retrospective: optional
+  epic-7-retrospective: done
 
   epic-8: backlog
   epic-8-retrospective: optional
@@ -441,3 +441,35 @@ action_items:
     owner: "dev loop"
     status: open
     ref: "docs/bmad/implementation-artifacts/epic-6-retro-2026-12-24.md"
+  - id: "epic-7-retro-item-1-hidden-service-names-with-endings"
+    epic: 7
+    action: "Item 1: warn about a hidden service also when an ending, a particle or
+      a prefix hangs on its name; the table of languages comes first (DR-1; before
+      Epic 8)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md"
+  - id: "epic-7-retro-item-2-secrets-filter-in-one-go"
+    epic: 7
+    action: "Item 2: close the gaps of the secrets filter in one go: one table of
+      all forms, then a small parser for label, separator and value, compared with
+      the filter of today (DR-2, AV-5; Epic 8)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md"
+  - id: "epic-7-retro-item-3-tidy-the-seam-of-ai-and-incident"
+    epic: 7
+    action: "Item 3: tidy the seam between ai and incident: one constant for the length
+      of an update, one place for which rows use a draft, one set of checks for an
+      answer, availability on the provider port, no false warning about async_hooks
+      (AV-1 to AV-4; Epic 8)"
+    owner: "dev loop"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md"
+  - id: "epic-7-retro-item-4-try-the-real-ai-once"
+    epic: 7
+    action: "Item 4: try the finished AI features once with the real AI and read the
+      answers (VG-2; before the release)"
+    owner: "owner"
+    status: open
+    ref: "docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md"
