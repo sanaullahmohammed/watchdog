@@ -130,6 +130,15 @@ describe('resolveAiSettings', () => {
     }
   });
 
+  it('allows a retention of 1 to 36,500 whole days, by default 90', () => {
+    const { AI_DRAFT_RETENTION_DAYS: days } = aiEnvProperties;
+    assert.equal(Value.Default(days, undefined), 90);
+    for (const ok of [1, 36_500]) assert.ok(Value.Check(days, ok), `${ok}`);
+    for (const bad of [0, 36_501, 1.5]) {
+      assert.ok(!Value.Check(days, bad), `${bad}`);
+    }
+  });
+
   it('allows each daily limit as a whole number from 1 to 2,147,483,647', () => {
     for (const [variable, property] of Object.entries({
       AI_DAILY_CALLS_PER_PERSON: 'perPerson',
@@ -184,6 +193,7 @@ describe('env.ts', { concurrency: 4 }, () => {
     assert.deepEqual(await loaded(CALLS), {
       callTimeoutMs: 45_000,
       dailyCalls: { perPerson: 3, perOrganization: 2_147_483_647, total: 1 },
+      draftRetentionDays: 90,
     });
   });
 
@@ -191,6 +201,7 @@ describe('env.ts', { concurrency: 4 }, () => {
     assert.deepEqual(await loaded({}), {
       callTimeoutMs: 45_000,
       dailyCalls: DEFAULT_CALLS,
+      draftRetentionDays: 90,
     });
   });
 
@@ -211,6 +222,19 @@ describe('env.ts', { concurrency: 4 }, () => {
     });
   }
 
+  it('loads AI_DRAFT_RETENTION_DAYS into its own field', async () => {
+    const ai = await loaded({ AI_DRAFT_RETENTION_DAYS: '7' });
+    assert.equal(ai.draftRetentionDays, 7);
+  });
+
+  for (const value of ['0', '36501', '1.5', 'word', '']) {
+    it(`stops on AI_DRAFT_RETENTION_DAYS set to ${JSON.stringify(value)}`, async () => {
+      const result = await load({ AI_DRAFT_RETENTION_DAYS: value });
+      assert.equal(result.code, 1, result.output);
+      assert.match(result.output, /AI_DRAFT_RETENTION_DAYS/);
+    });
+  }
+
   it('loads without the settings, and with empty ones', async () => {
     const empty = {
       AZURE_AI_FOUNDRY_ENDPOINT: '',
@@ -221,6 +245,7 @@ describe('env.ts', { concurrency: 4 }, () => {
       assert.deepEqual(await loaded(variables), {
         callTimeoutMs: 45_000,
         dailyCalls: DEFAULT_CALLS,
+        draftRetentionDays: 90,
       });
     }
   });
@@ -240,6 +265,7 @@ describe('env.ts', { concurrency: 4 }, () => {
       },
       callTimeoutMs: 1234,
       dailyCalls: DEFAULT_CALLS,
+      draftRetentionDays: 90,
     });
   });
 

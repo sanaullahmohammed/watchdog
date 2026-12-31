@@ -173,7 +173,7 @@ export default {
   publicBaseUrl,
   notificationLinkSecret: env.NOTIFICATION_LINK_SECRET,
   // `foundry` is present only when the endpoint and the key are both set.
-  ai,
+  ai: { ...ai, draftRetentionDays: env.AI_DRAFT_RETENTION_DAYS },
   notification: {
     cursorOverlapSeconds: env.NOTIFICATION_CURSOR_OVERLAP_SECONDS,
     retryBaseSeconds: env.NOTIFICATION_RETRY_BASE_SECONDS,

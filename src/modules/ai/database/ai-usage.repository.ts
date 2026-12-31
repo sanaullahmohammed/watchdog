@@ -1,3 +1,4 @@
+import sql from '@/shared/db/postgres';
 import type { TenantTransaction } from '@/shared/db/tenant-transaction';
 
 export type AiUsageCount = {
@@ -30,6 +31,18 @@ export default function aiUsageRepository() {
         returning calls
       `;
       return rows.length > 0;
+    },
+
+    /**
+     * Deletes the counts of the UTC days that ended `days` days ago or
+     * earlier, of everybody, and says how many.
+     */
+    async prune(days: number): Promise<number> {
+      const { count } = await sql`
+        delete from ai_usage
+        where day < (now() at time zone 'UTC')::date - ${days}::int
+      `;
+      return count;
     },
   };
 }

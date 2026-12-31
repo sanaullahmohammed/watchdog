@@ -39,6 +39,13 @@ export const aiEnvProperties = {
     minimum: 1_000,
     maximum: 2_147_483_647,
   }),
+  // How many days the worker keeps the drafts that nobody used and the daily
+  // counts of calls. 36,500 days is a century.
+  AI_DRAFT_RETENTION_DAYS: Type.Integer({
+    default: 90,
+    minimum: 1,
+    maximum: 36_500,
+  }),
   // The most calls a day, in UTC, that the gate counts.
   AI_DAILY_CALLS_PER_PERSON: Type.Integer(aDailyLimit(20)),
   AI_DAILY_CALLS_PER_ORGANIZATION: Type.Integer(aDailyLimit(40)),

@@ -1,6 +1,14 @@
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { env } from '@/config';
 import {
+  type PruneAiDraftsCommandResult,
+  pruneAiDraftsCommand,
+} from '@/modules/ai/commands/prune-ai-drafts/prune-ai-drafts.handler';
+import {
+  type PruneAiUsageCommandResult,
+  pruneAiUsageCommand,
+} from '@/modules/ai/commands/prune-ai-usage/prune-ai-usage.handler';
+import {
   type WriteDueWeeklyDigestCommandResult,
   writeDueWeeklyDigestCommand,
 } from '@/modules/ai/commands/write-due-weekly-digest/write-due-weekly-digest.handler';
@@ -558,15 +566,18 @@ export async function runNotificationPass(
 let lastAiVisit: string | undefined;
 
 /**
- * One AI pass (story 7.13, ARCHITECTURE 5.7): WriteDueWeeklyDigestCommand for
- * each organization in turn, after the one visited last, until one call was
- * sent, the budget is spent, every organization was visited once or `signal`
- * aborts. The time is looked at between two visits, so a pass makes at least one.
+ * One AI pass (stories 7.13 and 7.14, ARCHITECTURE 5.7). First the old counts of
+ * calls, for everybody. Then, for each organization in turn after the one
+ * visited last, PruneAiDraftsCommand and WriteDueWeeklyDigestCommand, until one
+ * call was sent, the budget is spent, every organization was visited once or
+ * `signal` aborts. The time is looked at between two visits, so a pass makes at
+ * least one.
  *
  * A limit does not end the pass, which still takes up and finishes weeks. One
- * organization's failure is logged and the rest still run. The pass rejects,
- * with no cause, only when discovery failed, or when it sent no call and every
- * organization it visited failed: a provider that is down is no failure.
+ * organization's failure, in either command, is logged and the rest still run.
+ * The pass rejects, with no cause, only when discovery failed, or when it sent
+ * no call and every organization it visited failed: a provider that is down is
+ * no failure.
  */
 export async function runAiPass(
   app: FastifyInstance,
@@ -589,29 +600,54 @@ export async function runAiPass(
     throw new Error('tenant discovery failed');
   }
 
+  const pruned = { drafts: 0, counts: 0 };
+  try {
+    pruned.counts = await app.commandBus.execute<PruneAiUsageCommandResult>(
+      pruneAiUsageCommand({ retentionDays: env.ai.draftRetentionDays }),
+    );
+  } catch (error) {
+    logger.error({ err: error }, 'AI call count prune failed');
+  }
+
   // From the oldest if the one visited last is gone, or there was none.
   const next = lastAiVisit ? orgIds.indexOf(lastAiVisit) + 1 : 0;
   let visited = 0;
-  let failed = 0;
+  const failed = new Set<string>();
   let sent = false;
   for (const orgId of [...orgIds.slice(next), ...orgIds.slice(0, next)]) {
     if (options.signal?.aborted) break;
     if (visited > 0 && performance.now() - started >= budgetMs) break;
     lastAiVisit = orgId;
     visited += 1;
+    // The drafts before the digest, because a sent call ends the pass.
+    try {
+      pruned.drafts += await app.commandBus.execute<PruneAiDraftsCommandResult>(
+        pruneAiDraftsCommand({ orgId }),
+      );
+    } catch (error) {
+      failed.add(orgId);
+      logger.error(
+        { orgId, err: error },
+        'AI draft prune failed for organization',
+      );
+    }
     try {
       ({ sent } =
         await app.commandBus.execute<WriteDueWeeklyDigestCommandResult>(
           writeDueWeeklyDigestCommand({ orgId }),
         ));
     } catch (error) {
-      failed += 1;
+      failed.add(orgId);
       logger.error({ orgId, err: error }, 'AI pass failed for organization');
     }
     if (sent) break;
   }
 
-  if (!sent && visited > 0 && failed === visited) {
+  if (pruned.drafts + pruned.counts > 0) {
+    logger.info(pruned, 'old AI drafts and call counts pruned');
+  }
+
+  if (!sent && visited > 0 && failed.size === visited) {
     throw new Error(`every organization failed (${visited})`);
   }
 }
@@ -697,8 +733,9 @@ export function startLoop(options: {
  * Background entrypoint. Four loops share the process: maintenance
  * (runWorkerPass: ORGANIZATION_STEPS for each organization, then partition
  * maintenance), the monitor loop (due checks), the notification loop (who is
- * owed each public change) and the AI loop (the weekly digests). One image, two
- * commands, separate processes that share no memory.
+ * owed each public change) and the AI loop (the weekly digests, and the old
+ * drafts and counts). One image, two commands, separate processes that share no
+ * memory.
  */
 export async function startWorker(
   // Only the test seam passes these; src/index.ts passes nothing. `prepare`
