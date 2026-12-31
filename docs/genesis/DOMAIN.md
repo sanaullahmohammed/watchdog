@@ -2,7 +2,7 @@
 
 WatchDog domain contract: entities, relationships, tenant scoping, state machines, status resolution, monitoring persistence, retention, and canonical domain events.
 
-Architecture, runtime topology, CQRS mechanics, and real-time fanout are owned by [ARCHITECTURE.md](./ARCHITECTURE.md). This file owns the data and behavior model.
+Architecture, runtime topology, CQRS mechanics, and real-time fanout are owned by [ARCHITECTURE.md](./ARCHITECTURE.md). This file owns the data and behavior model. A sentence that names a story of Epic 8 (8.1 to 8.21) is decided, and the code follows with that story.
 
 ---
 
@@ -12,6 +12,7 @@ Architecture, runtime topology, CQRS mechanics, and real-time fanout are owned b
 - WatchDog-native primary keys stay `uuid`: `services.id`, `incidents.id`, `monitors.id`, `check_results.id`, and other WatchDog aggregate ids.
 - Status-like columns are stored as `text` with `CHECK` constraints, not PostgreSQL enum types. Status ladders are product-tunable; a `CHECK` constraint evolves through a small migration instead of a type-rewrite workflow.
 - Better Auth owns organization, team, membership, user, session, account, verification, invitation, and role table shapes. WatchDog documents only the references it stores.
+- What a request may hold (decided 2026-12-31, owner; story 8.2). A text or a list has a greatest length. A text holds at least one character that is not white space. Where a field may stay empty, such as a description, a blank text is stored as none, in an update too. An id of WatchDog's own is written as it was handed out, a UUID in small letters. A point in time lies in the years 1 to 9999 (UTC). U+0000 is refused, because Postgres cannot store it. Whatever breaks one of these is answered with a 400 that names the field, never with a 500.
 
 ---
 
@@ -153,6 +154,8 @@ where origin_failure_episode is not null;
 - The next episode, after the monitor has left `failing` and entered it again, is eligible for its own draft.
 - Episodes are compared by number, never by timestamp, so a clock that steps back cannot reopen an acknowledged episode.
 
+Two people at once. Decided 2026-12-31 (owner; story 8.16): `UpdateIncidentCommand` can name the `updated_at` that its author read. If the incident has changed since, nothing is written and the answer is 409, so nobody's change disappears unseen. Without it, the last edit counts. Every change, also one of the affected services alone, moves `updated_at` forward by at least a millisecond, even when the clock steps back, so two states never share one.
+
 Related join table:
 
 #### IncidentServiceImpact
@@ -240,6 +243,7 @@ Rules:
 - **Internal.** Every member of the organization can read it. It never appears on the public status page, in the feed or in an email.
 - A version accepted from an AI draft names the draft, and is its approval record, as on IncidentUpdate.
 - Saving one emits no event: no status moves, and nothing public changes.
+- **Two people at once.** Decided 2026-12-31 (owner; story 8.16). A save can name the version it began with. If there is a newer one, nothing is saved and the answer is 409. Every version can be listed and read, so an overwritten one can be brought back.
 
 ---
 
@@ -430,7 +434,7 @@ Implementation:
 - Days are UTC days: results are grouped by `checked_at` truncated to its UTC date, never the session's time zone.
 - Each worker pass refreshes today and yesterday for every organization. Yesterday is refreshed again because a check records its `checked_at` when the attempt starts and commits up to its timeout later, so a result for yesterday can land after midnight.
 - Missed days are caught up while their raw results are still retained. Each organization's `uptime_rollup_progress.refreshed_through` is the latest closed UTC day refreshed after it ended. A pass refreshes every closed day after it, oldest first, up to yesterday, then advances it. With no progress row, catch-up starts at the organization's oldest retained result.
-- Catch-up runs before partition maintenance in the same pass, so a day is rolled up before retention can drop its raw results, unless the refresh failed: maintenance runs whatever the refresh did (ARCHITECTURE section 6.1). A day that was still not rolled up when retention dropped it is lost; the worker logs the range rather than writing a row it cannot compute.
+- Catch-up runs before partition maintenance in the same pass, so a day is rolled up before retention can drop its raw results. When the refresh failed, maintenance keeps the results it still needs for up to 30 more days (ARCHITECTURE section 6.1, story 8.14). A day that is still not rolled up then is lost; the worker logs the range rather than writing a row it cannot compute.
 - A refresh that leaves a day's aggregates unchanged leaves its row unchanged.
 
 ### UptimeRollupProgress
@@ -494,6 +498,7 @@ The same email address may subscribe to different organizations. The functional 
   - A `confirmed` address is sent nothing.
   - An `unsubscribed` address returns to `pending` and must confirm again.
 - **Throttle.** At most one confirmation email per address per organization every `SUBSCRIBER_CONFIRMATION_RESEND_SECONDS` (default 600), read from `confirmation_sent_at`. It is stored on the row, not held in memory, so it holds across processes and restarts.
+- **Refused for good.** Decided 2026-12-31 (owner; story 8.10). After at least three deliveries in a row that ended `failed`, the first and the last of them created at least 7 days apart, a `confirmed` subscriber becomes `unsubscribed`, so a dead address is not written to for ever. An `abandoned` delivery between them neither counts nor breaks the row. Only deliveries created after `confirmed_at` count, so whoever subscribes again starts anew. `NOTIFICATION_RETENTION_DAYS` is at least 14, so that the 7 days can be seen.
 - **Never confirmed.** A `pending` subscriber is deleted `SUBSCRIBER_PENDING_GRACE_DAYS` (default 7) after its confirmation token expires, so the anonymous form cannot fill the table.
 
 ---
@@ -1369,9 +1374,9 @@ Recommended v1 partitioning:
 - Range partition by month.
 - Keep indexes local to partitions.
 - Query 90-day public uptime through rollups, not raw check rows.
-- Raw `check_results` retention defaults to 30 days via `CHECK_RESULTS_RETENTION_DAYS=30`.
+- Raw `check_results` retention defaults to 30 days via `CHECK_RESULTS_RETENTION_DAYS=30`, and is at least 7 (story 8.14).
 - The worker's partition-maintenance job detaches and drops partitions older than the configured raw retention window. This is a metadata operation; it must not perform row-level deletes for raw rows.
-- `uptime_rollups` retention defaults to 400 days via `ROLLUP_RETENTION_DAYS=400`. Rollup rows older than the configured value are pruned.
+- `uptime_rollups` retention defaults to 400 days via `ROLLUP_RETENTION_DAYS=400`, and is at least 90, so that the public page's 90 days are always there (story 8.14). Rollup rows older than the configured value are pruned.
 - **Partitions and RLS.** Decided 2026-10-06 (DEC-MON M4). Each partition is a table of its own carrying `org_id`, and a policy on the parent governs only rows reached through the parent. `watchdog_app` therefore holds no privilege on any partition: the function that creates one (ARCHITECTURE section 6.1) revokes the default grants, so the runtime role reads and writes only through `check_results`. It also enables and forces RLS on the partition with the parent's policy, so `tenant-rls-coverage.integration.test.ts` holds unchanged and a grant added by mistake would still be scoped.
 - The differing lifetimes are intentional: raw rows serve recent forensics; public 90-day bars read rollups only, and retaining at least 400 days keeps room for a trailing-year public view later without a data-gap migration.
 
@@ -1536,7 +1541,7 @@ Monitor execution flow:
 2. It executes the synthetic check, subject to ARCHITECTURE section 6.5.
 3. In one tenant transaction it appends a `check_results` row, locks the monitor row (`for no key update`), and updates `consecutive_failures` (success resets it to `0`, failure adds `1`) and `last_checked_at`. If the derived state enters `failing`, it increments `failure_episode` in the same transaction.
 4. After commit it emits `monitor.check_succeeded` or `monitor.check_failed`. If the monitor's derived state moved, it also emits `monitor.state_changed`. If the state became `failing` it emits `monitor.threshold_breached`, carrying the new `failure_episode`, and if it went from `failing` to `healthy`, `monitor.recovered`.
-5. The `incident` module handles `monitor.threshold_breached` through `src/shared/events/` and creates the draft: `source: monitoring`, `origin_monitor_id` and `origin_failure_episode` set, impact `critical`, the monitor's service affected at `critical`. It emits `incident.draft_created`. Monitoring never writes `incidents`.
+5. The `incident` module handles `monitor.threshold_breached` through `src/shared/events/` and creates the draft: `source: monitoring`, `origin_monitor_id` and `origin_failure_episode` set, impact `critical`, the monitor's service affected at `critical`. It emits `incident.draft_created`. Monitoring never writes `incidents`. Like the reconciliation in step 6, it opens no draft when the service is archived or the monitor disabled by then (decided 2026-12-31, owner; story 8.13).
 6. Events are one-shot, so the worker pass reconciles drafts as it reconciles status: a monitor at or above its threshold, with no open draft, no unresolved confirmed incident it originated, and no incident at all for its current `failure_episode`, gets one through the same incident command. The partial unique indexes make both paths idempotent, and a unique violation means "already exists". A dismissed draft therefore stays dismissed for the rest of its episode.
 7. A human confirms, edits, or dismisses the draft. Dismissing acknowledges the current failure episode (Incident, one proposal per failure episode).
 

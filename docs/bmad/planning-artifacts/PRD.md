@@ -199,7 +199,7 @@ Shared database, `org_id` row-scoping, Postgres RLS with `FORCE`. Path-based pub
 ### NFR28: Full test suite
 
 - **Requirement:** Unit, integration, Cucumber/Gherkin E2E, and k6 load tests exist for the v1 workflows.
-- **Verification:** `pnpm check`, unit, integration, E2E, and k6 scripts run successfully.
+- **Verification:** `pnpm check`, unit, integration, E2E, and k6 scripts run successfully. The k6 load test shows on a person's computer that the public page answers 100 requests a second, 95 of 100 within 300 milliseconds.
 - **Phase:** 6
 
 ### NFR29: Docker Compose

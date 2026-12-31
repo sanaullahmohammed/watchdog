@@ -1,6 +1,6 @@
 ---
 stepsCompleted: [1, 2, 3]
-epicsWithStories: [1, 2, 3, 9, 5, 4, 6, 7]
+epicsWithStories: [1, 2, 3, 9, 5, 4, 6, 7, 8]
 inputDocuments:
   - docs/bmad/planning-artifacts/PRD.md
   - docs/bmad/planning-artifacts/Architecture.md
@@ -217,6 +217,13 @@ The API surfaces are contract-verified and the full test suite runs in CI. A clo
 **FRs covered:** FR26, FR27, NFR28, NFR30
 
 - Also carries audit findings F-10 (API documentation), F-11 (CI security, boot and load evidence), F-14 (pagination policy) and the code half of F-18 (trusted proxy), and Epic 3 retrospective item 21 (container smoke test).
+- Stories written 2026-12-31 from the owner's decisions of that day (`epic-8-open-decisions.md`), recorded first in ARCHITECTURE (4, 5.4 to 5.7, 6.1, 6.5, 7.1, 7.2, 8 and 9), DOMAIN, ROADMAP and AI.md:
+  - 98 open points have one place each: 77 in a story, 12 after version 1, 7 accepted, 2 done with the plan;
+  - one proxy is supported, with a setting that is off by default;
+  - a signed-in person has 600 requests a minute and 10 live connections;
+  - lists that grow come in pages of 50, the newest first;
+  - the public page answers 100 requests a second on the owner's computer, 95 of 100 within 300 milliseconds;
+  - the last story marks version 1.0.0 on GitHub, and nothing is installed anywhere.
 
 ### Epic 9: Stabilization
 
@@ -3907,3 +3914,937 @@ So that the database does not keep what nobody needs.
 **Given** each promise above
 **When** it is broken on purpose
 **Then** its test fails, and the spec records that it did (Constraint 11)
+
+## Epic 8: Release readiness
+
+WatchDog becomes ready for version 1.0.0. Its promises hold for strangers, for signed-in people and behind a proxy. A restart or a deletion loses nothing that somebody still needs. Tests, a load test and documentation show it.
+
+**FRs covered:** FR26, FR27, NFR28, NFR30
+
+Written 2026-12-31 from the following sources:
+- the owner's decisions of 2026-12-31, and the table that gives each open point one place (`docs/bmad/planning-artifacts/epic-8-open-decisions.md`);
+- ARCHITECTURE sections 4, 5.4 to 5.7, 6.1, 6.5, 7.1, 7.2, 8 and 9;
+- DOMAIN (global data rules, Incident, Postmortem, Subscriber, retention, the draft rule);
+- ROADMAP's lines on REST, GraphQL, the full test suite, Docker Compose and CI;
+- `docs/bmad/implementation-artifacts/deferred-work.md`. A number behind "deferred" is the line of an entry in that file at commit `271a7b0`.
+
+The decisions that shape the stories:
+
+- **What belongs here (D1).** What could let an outsider do harm, lose data or break a promise, and what shows that version 1 is finished. Twelve points wait for the time after version 1, and seven are accepted with a reason.
+- **One proxy (D2)**, with a setting that is off until somebody turns it on.
+- **600 requests a minute and 10 live connections for each signed-in person (D3).** The size of an answer gets its limit first, because the 600 alone would not protect the server.
+- **Lists that grow come in pages of 50 (D4)**, the newest first.
+- **The public page answers 100 requests a second (D5)** on the owner's computer, 95 of 100 within 300 milliseconds. Today it does not.
+- **The release is a mark on GitHub (D6)**, with a page in plain words. Nothing is installed anywhere.
+
+Twenty-one stories, in order. Each depends only on earlier ones:
+
+- 8.1 to 8.3 make input and settings arrive as they were meant.
+- 8.4 to 8.9 protect the server from single callers, and keep the public page fresh.
+- 8.10 to 8.14 make emails, restarts, monitoring and deletion dependable.
+- 8.15 repairs the filter for secrets in one go.
+- 8.16 to 8.18 finish the API: edits by two people, long lists, documentation.
+- 8.19 to 8.21 measure, test and mark version 1.0.0.
+
+> **The last criterion of every story.** Each promise in its acceptance criteria is broken on purpose once, its test fails, and the spec records the break (Constraint 11). It stands here once instead of in each story.
+>
+> **Constraint 5, surfaced.** Stories 8.4, 8.6, 8.7, 8.8 and 8.15 map to no verification line of ROADMAP. Each traces to D1 and to the points that it names.
+>
+> **Constraint 1, surfaced.** Stories 8.1, 8.2, 8.13 and 8.17 touch more than one module, because one rule must hold in each of them. The rule lives in `src/shared/`, each module applies it, and no module imports another.
+>
+> **Constraint 13.** The limits were attacked before they were written down (the table in the decisions file). Stories 8.5 to 8.9 measure the dearest request that is still allowed once more, on the finished code, and their specs state the number.
+>
+> **Requests that were changed in silence are now refused.** Stories 8.1 and 8.2 refuse input that WatchDog accepts today. There is no release before 1.0.0, so no version promises the old behaviour.
+>
+> **A weakness that is still open** is described in a spec without the way to use it, because the repository is public.
+
+### Story 8.1: REST stores what was sent, or refuses it
+
+As a member who uses the REST API,
+I want WatchDog to store exactly what I sent, or to tell me what is wrong with it,
+So that a misspelled field never turns into a change that I did not ask for.
+
+**Actor:** human — an authorized organization member
+**Satisfies:** ROADMAP "REST API" ("Contract tests validate schemas") and "GraphQL API" ("GraphQL refuses each input the REST schema refuses"), which now holds in both directions; ARCHITECTURE 7.1; deferred 33 and 105
+**Files:**
+- `src/server/build-app.ts` (one validator for the whole app) and `src/shared/validation/typebox-guard.ts`;
+- the request schemas under `src/modules/*/commands/` and `src/modules/*/queries/`, which refuse unknown fields;
+- the five routes that choose a validator of their own today: `save-postmortem.route.ts`, `answer-question.route.ts`, `draft-weekly-digest.route.ts`, `draft-incident-update.route.ts` and `draft-postmortem.route.ts`;
+- `src/shared/api/input-validation.integration.test.ts`, and a new spec beside `src/shared/api/contract/api-surface-parity.spec.ts`;
+- `AGENTS.md` (the convention on `strictValidatorCompiler`).
+
+**Verification layer:** unit (the spec over all schemas) and integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** a body with an unknown field, a `null` where none is allowed, or a number or a boolean written as text
+**When** it is sent to any REST route of WatchDog's own that takes a body
+**Then** the answer is 400 and names the field, and no row and no event has changed
+
+**Given** a field that may be `null`, such as a service's `description`
+**When** `null` is sent over REST
+**Then** `null` is stored, as over GraphQL
+
+**Given** a path or query parameter, which is always text
+**When** it holds a number, `true` or `false`
+**Then** it is converted, as today
+**And** any other text for it answers 400, and so does an unknown query parameter under `/api`
+**And** a public link, such as the one in a confirmation email, still works when a mail program has added a parameter to it
+
+**Given** every create and every update of a service, a group, an incident, a maintenance window and a monitor
+**When** the same valid input is sent over REST in one organization and over GraphQL in another
+**Then** the two stored rows are equal, apart from ids and times
+
+**Given** a request schema that lets an unknown field pass, or a route that chooses a validator of its own
+**When** `pnpm run test` runs
+**Then** a spec fails and names the file
+
+**Given** a body of 1 MB that is wrong in thousands of places, sent without a session
+**When** it is refused
+**Then** the answer names one problem and stays under 1 KB
+
+### Story 8.2: Refuse what cannot be stored, and say why
+
+As a member who writes names, messages, dates and ids,
+I want a clear answer when one of them cannot be stored,
+So that I can correct it instead of reading "Internal Server Error".
+
+**Actor:** human — an authorized organization member
+**Satisfies:** ROADMAP "GraphQL API" ("GraphQL refuses each input the REST schema refuses"); DOMAIN, global data rules; deferred 13, 17, 21, 25, 44, 48 and 55; Epic 2 retrospective, item D-7
+**Files:**
+- `src/shared/validation/typebox-guard.ts` and `src/shared/validation/input.ts` (one rule each for a text, an id and a date);
+- the request schemas of the modules `service`, `incident`, `maintenance`, `monitoring` and `ai`;
+- `src/modules/incident/database/incident.repository.ts` (the filter for drafts) and `src/server/auth/auth.ts` (`check-slug`);
+- the four `*-input-validation.integration.test.ts` files of the modules.
+
+**Verification layer:** unit (the rules, and a spec over all schemas) and integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** every operation that takes a text, a list, a number, an id or a date
+**When** the story begins
+**Then** its spec has a table of the operations, the wrong values and the two surfaces, with today's answer and the wanted one, before the first change
+**And** each row of the table is a test case
+
+**Given** a description of more than 4,000 characters, more than 500 affected services, or a `displayOrder` above 2,147,483,647
+**When** it is sent over either surface
+**Then** the answer is 400 and names the field and its limit
+**And** a longer description that is already stored is still shown by every read
+
+**Given** a text of white space only
+**When** it is sent for a field that may stay empty, such as a description, in a create or an update
+**Then** it is stored as `null`
+**And** for any other field, such as a name, the answer is 400, also in an update
+
+**Given** an id that is not a UUID in small letters, a date outside the years 1 to 9999 (UTC), or a text with U+0000
+**When** it is sent over either surface, in a body, a path or a query
+**Then** the answer is 400, and nothing is logged at `error`
+
+**Given** a slug that creating an organization refuses
+**When** `check-slug` is asked about it
+**Then** it does not call the slug free
+
+**Given** an incident that is still a draft
+**When** the list of incidents is asked for with `status=draft` alone
+**Then** the draft is in it, and with `publicOnly` it is not
+
+**Given** a request schema with a text or a list that has no greatest length
+**When** `pnpm run test` runs
+**Then** a spec fails and names the field
+
+> **Known limit.** The rule for blanks knows white space. A text of other invisible characters only, such as a zero-width space, is still stored.
+
+### Story 8.3: Every setting reaches the server
+
+As an operator who runs WatchDog with Docker Compose,
+I want each setting in my `.env` to reach the process that reads it,
+So that what I set is what runs.
+
+**Actor:** human — the operator of the server
+**Satisfies:** ROADMAP "Docker Compose" ("Fresh clone can start the full stack with documented commands"); ARCHITECTURE 8; deferred 469, 477 and 585; Epic 6 retrospective, item 7 (DR-11, DR-12)
+**Files:**
+- `docker-compose.yml`, `docker-compose.backplane.yml` and `.env.example`, which says beside each retention that a shorter one deletes older data;
+- `src/config/env.ts`, `src/config/compose-shared-settings.spec.ts`, and one mapping test in the pattern of `src/config/notification-env-mapping.integration.test.ts`;
+- `src/api.ts` and `src/worker.ts` (the warning), `tests/compose/backplane.compose.test.ts`, `README.md`.
+
+**Verification layer:** unit (the lists), integration (the mapping) and the Compose test
+
+**Acceptance Criteria:**
+
+**Given** the settings that `src/config` reads, those in `.env.example`, and those that `docker-compose.yml` hands to `api` and `worker`
+**When** `pnpm run test` runs
+**Then** a spec compares the three, and fails for a setting that is missing in one of them or has another default there
+**And** what the stack fixes or sets in its own way, such as `HOST` and the mail server `mailpit`, stands in the spec by name, each with its reason
+
+**Given** a setting that is missing or empty in `.env`
+**When** the stack starts
+**Then** `api` and `worker` use the default of the code, or the stack's own where that list has one
+**And** a fresh clone sends its emails to Mailpit, as today
+
+**Given** each field of the configuration in turn
+**When** a test gives its variable a value of its own
+**Then** exactly that field has the value, so two settings cannot be swapped unnoticed
+
+**Given** the `compose` job, which sets a public address other than the default
+**When** the built api answers with a link to the status page
+**Then** the link begins with that address
+
+**Given** a mail server other than the one of the stack, while a public address still points to this computer
+**When** `api` or `worker` starts
+**Then** it logs one `warn` that names the setting, because the links in its emails would work nowhere else
+
+### Story 8.4: Stand behind one proxy
+
+As an operator who puts WatchDog behind a proxy that takes care of https,
+I want to name that proxy once,
+So that every visitor is counted as themselves, and nobody can pass as somebody else.
+
+**Actor:** human — the operator of the server
+**Satisfies:** audit finding F-18 (its code half); D2; ARCHITECTURE 5.4.1 ("One proxy"); deferred 243, 457, 485 and 541
+**Files:**
+- a new `src/config/trusted-proxy.ts` in the pattern of `src/config/allowed-cidrs.ts`, and `src/config/env.ts`;
+- `src/server/build-app.ts` (the client's address, and `genReqId`), `src/server/index.ts` (the limiter), `src/server/plugins/auth.ts`;
+- `src/modules/status-page/queries/open-public-status-stream/public-stream-admission.ts`;
+- `README.md`, and `docker-compose.backplane.yml` with `tests/compose/` for the proxy test.
+
+**Verification layer:** unit (the list, the address, the id), integration (the limits) and the Compose test (nginx)
+
+**Acceptance Criteria:**
+
+**Given** an empty `TRUSTED_PROXY_ADDRESSES`
+**When** a request carries `X-Forwarded-For`, `X-Forwarded-Host` or `X-Forwarded-Proto`
+**Then** each limit counts the address of the connection, and no link, cookie or redirect changes
+
+**Given** a listed proxy with two visitors behind it
+**When** one of them uses up the limit of the page, of `/graphql`, of the subscribe form or of the stream
+**Then** that visitor is refused, and the other is served
+
+**Given** a visitor who writes an `X-Forwarded-For` of their own, once through the proxy and once past it
+**When** a limit counts them
+**Then** through the proxy it counts the address that the proxy added, and past it the address of the connection
+**And** Better Auth's own limit, switched on for the test, counts the same address
+
+**Given** a listed proxy whose `X-Forwarded-For` is missing, holds no address, or holds an IPv4 address in IPv6 form
+**When** a limit counts the visitor
+**Then** it counts the address of the connection in the first two cases, and the IPv4 address in the third
+
+**Given** an IPv6 visitor who opens streams from several addresses of one /64 network
+**When** the stream's cap counts them
+**Then** they are one caller, as they already are for the rate limits
+
+**Given** an entry that is neither an address nor a range, or a range that holds every address
+**When** the api starts
+**Then** it stops, with a message that names the setting
+
+**Given** a `request-id` of 64 allowed characters, one of 65, and one with a space
+**When** the requests are answered and logged
+**Then** the first id is used, and each of the others gets a new one
+
+**Given** nginx in the `compose` job with exactly the lines that the README gives
+**When** a client asks for the page twice, opens the stream and opens the live connection through it
+**Then** the second answer is a 304, a change arrives on the stream within 5 seconds, and a change arrives on the live connection
+**And** the README also names the one line that Apache needs for a 304, the 60 seconds that a proxy must allow for an AI answer, that `TRUSTED_PROXY_ADDRESSES` gets the proxy's single address and not its network, and that WatchDog's own port must stay reachable for the proxy only
+
+> **Not tested.** Apache's line comes from its own documentation. No Apache runs in the tests.
+
+### Story 8.5: The live connection refuses politely
+
+As the developer of an admin dashboard,
+I want an answer that I can use when my message is wrong,
+So that I can repair my client, and one broken client cannot fill the log.
+
+**Actor:** human — the developer of an admin client; system — the api's listener
+**Satisfies:** ROADMAP "Admin GraphQL subscriptions"; ARCHITECTURE 5.5; deferred 489, 533 and 545; Epic 4 retrospective, item 4 (its first part)
+**Files:**
+- `src/server/realtime/organization-events.resolver.ts` (412 lines), split first, with no change of behaviour;
+- a new check of socket messages in `src/server/realtime/`, wired in `src/server/index.ts`;
+- `src/server/graphql-request-check.ts` (a `subscription` over HTTP);
+- `src/shared/realtime/notify-listener.ts` and `src/shared/realtime/realtime-event.ts`;
+- `organization-events.integration.test.ts` and `notify-listener.integration.test.ts` beside them.
+
+**Verification layer:** unit (the check) and integration (a real socket and a real channel)
+
+**Acceptance Criteria:**
+
+**Given** a connection without a valid session
+**When** it sends a `subscribe`, right or wrong
+**Then** it gets `UNAUTHENTICATED` and is closed with 4401, and its query was never read
+
+**Given** a signed-in connection with a running subscription, and each kind of message that ARCHITECTURE 5.5 calls unusable
+**When** it sends one that has an id
+**Then** it gets an `error` under that id, in words meant for a client, and the running subscription goes on
+**And** the tenth refused message, and a refused message without an id, close the connection with 4400
+**And** `connection_init`, `ping` and `pong`, which never have an id, are answered as today
+
+**Given** a connection that sent refused messages
+**When** it closes
+**Then** the log has one line for it, at `info`, with their number and nothing of their text
+
+**Given** a `subscription` that is sent to `/graphql` over HTTP
+**When** it arrives
+**Then** the answer is 400 and says to use the live connection, nothing of it runs, and the log has one line at `info`
+
+**Given** a notification whose aggregate type, aggregate id or time is not what the bridge writes
+**When** the listener reads it
+**Then** no subscriber gets it, and the next right one arrives
+**And** a hundred such notifications within a minute make one `warn` with their number
+
+**Given** the dearest message that the check still reads
+**When** it is sent ten times on one connection
+**Then** the spec states what the ten cost, in milliseconds of processor time
+
+### Story 8.6: No answer fills the memory
+
+As the operator of the server,
+I want a limit on what the api builds and keeps for its callers,
+So that no caller can take the server away from the others.
+
+**Actor:** human — the operator of the server
+**Satisfies:** D9; ARCHITECTURE 5.4.1 ("The size of an answer"); deferred 537
+**Files:**
+- `src/config/env.ts` and `.env.example` (`GRAPHQL_MAX_ANSWER_BYTES`, `UNREAD_ANSWERS_MAX_BYTES`);
+- `src/server/graphql-query-size.ts` (the length of the text), a new check of the answer's size beside it, and `src/server/index.ts`;
+- a new count of unread answers in `src/server/`, used by REST, GraphQL and `open-public-status-stream.public.route.ts`.
+
+**Verification layer:** unit (the counts) and integration (real connections that do not read)
+
+**Acceptance Criteria:**
+
+**Given** a query whose answer would be larger than `GRAPHQL_MAX_ANSWER_BYTES`
+**When** it runs
+**Then** the answer is 400 and names the limit
+**And** the refusal costs at most one and a half times what an answer just under the limit costs, however large the whole answer would have been
+
+**Given** a query text of more than 20,000 characters, comments included
+**When** it arrives over HTTP or on the live connection
+**Then** it is refused before it is parsed
+
+**Given** callers who ask over REST, over GraphQL and on the public stream, and do not read what comes
+**When** what waits for them passes `UNREAD_ANSWERS_MAX_BYTES`
+**Then** connections of the caller with the most unread bytes are closed, first the one that has taken nothing for the longest time, until the rest fits
+**And** a caller who reads, and a slow one who holds less, keep their connections
+
+**Given** 100 callers who never read, with the default settings
+**When** they ask for the largest answers that are allowed, for one minute
+**Then** the memory of the process rises by at most 512 MB, and the public page answers during it
+**And** the spec states the memory before, during and after
+
+**Given** the public page of an organization with 200 public services
+**When** it is asked for over GraphQL
+**Then** it is answered whole
+
+> **Known limits.** The page of more than about 300 public services does not fit into one GraphQL answer, and REST gives it whole. Until story 8.17, a list of several thousand incidents does not fit either.
+>
+> **First step.** The way to end a query's work at the limit is tried on the running code before the rest is built. If GraphQL cannot be stopped there, the story goes back to the owner with the measured cost.
+
+### Story 8.7: A limit for signed-in people
+
+As the operator of the server,
+I want each signed-in person to have a limit that nobody notices in normal work,
+So that one person, or one stolen account, cannot slow WatchDog down for everyone.
+
+**Actor:** human — the operator of the server
+**Satisfies:** D3 and D10; ARCHITECTURE 5.4.1 ("Signed-in people"); deferred 29
+**Files:**
+- `src/config/env.ts` and `.env.example` (`MEMBER_RATE_LIMIT_MAX`, `MEMBER_RATE_LIMIT_WINDOW_MS`);
+- a new count per person in `src/server/`, `src/server/index.ts` and `src/server/plugins/auth.ts`;
+- `src/server/realtime/organization-events.resolver.ts` (`subscribe` counts too);
+- the settings of the test apps in `src/shared/testing/`, because suites send many requests as one person.
+
+**Verification layer:** unit (the count, with a clock of the test's own), integration (REST, GraphQL and a real socket), and one measurement by hand
+
+**Acceptance Criteria:**
+
+**Given** one person with two sessions in two organizations
+**When** they pass `MEMBER_RATE_LIMIT_MAX` over REST, GraphQL and `subscribe` together
+**Then** the next request answers 429 with `Retry-After`, on every surface
+**And** another person's request, and a visitor's page from the same address, are answered
+
+**Given** a body of 250 KB, once with `Content-Length` and once in chunks without it
+**When** the request is counted
+**Then** it counts as three both times
+
+**Given** sign-ups and sign-ins from one address, with and without a valid session of the caller's own
+**When** they pass `PUBLIC_RATE_LIMIT_MAX`
+**Then** the next one answers 429
+**And** so does any other request under `/api` without a valid session, whatever cookie it carries
+**And** the public page still answers that address, because each has a count of its own
+
+**Given** one person who sends the dearest requests that are still allowed, up to the limit, on the owner's computer
+**When** a visitor asks for the public page during that minute
+**Then** 95 of 100 of the visitor's answers come within one second, and the spec states the numbers
+
+> **Known limit.** The limit counts persons, and sign-up is open. Whoever signs up several times has several limits (accepted for version 1).
+
+### Story 8.8: Live connections end when nobody is there
+
+As the operator of the server,
+I want a live connection to last only as long as somebody uses it and may use it,
+So that forgotten and broken connections do not fill the server.
+
+**Actor:** human — the operator of the server
+**Satisfies:** D3; ARCHITECTURE 5.4.1 ("Signed-in people") and 5.5; deferred 277, 281 and 296
+**Files:**
+- `src/config/env.ts` and `.env.example` (`MEMBER_MAX_LIVE_CONNECTIONS`);
+- `src/server/realtime/access-recheck.ts`, `src/server/realtime/organization-events.resolver.ts`, and the count per person of story 8.7;
+- `organization-events-access.integration.test.ts` beside them.
+
+**Verification layer:** unit (the spread, with a random source and a clock of the test's own) and integration (real sockets)
+
+**Acceptance Criteria:**
+
+**Given** a person with 10 live connections, in two sessions
+**When** they open one more
+**Then** it is closed with 4429, and the ten go on
+**And** closing one of the ten makes room for another
+
+**Given** a client that vanished without closing its connection
+**When** a minute has passed
+**Then** the connection is closed and its place is free
+**And** a client that answers each ping stays connected, also when it sends nothing else
+
+**Given** many connections that were opened at the same moment
+**When** their access is checked again
+**Then** the first checks are spread over the whole interval
+
+**Given** a check of the access that fails
+**When** it is repeated a second later and succeeds
+**Then** the connection goes on
+**And** when it fails again, the connection is closed with 4500
+
+### Story 8.9: The public page stays fresh
+
+As a visitor who keeps the status page open,
+I want it to show what is true now,
+So that I do not trust a page that stopped following.
+
+**Actor:** human — a visitor of the public page
+**Satisfies:** ROADMAP "Public SSE"; D12; ARCHITECTURE 5.4 ("The refresh"); deferred 254, 258, 262 and 270; Epic 4 retrospective, items 3 and 4 (its second part)
+**Files:**
+- `public-page-push.ts`, `open-public-status-stream.public.route.ts` and their specs in `src/modules/status-page/queries/open-public-status-stream/`;
+- `src/config/realtime-env.ts` and `.env.example` (`PUBLIC_STREAM_REFRESH_SECONDS`);
+- `src/modules/status-page/public-status-stream.integration.test.ts`.
+
+**Verification layer:** unit (the push, with a clock and a connection of the test's own) and integration (a real stream)
+
+**Acceptance Criteria:**
+
+**Given** an open stream, and a change that no event announced, such as a new uptime bar or a lost notification
+**When** the next refresh comes
+**Then** the stream gets the new page
+**And** a stream whose page did not change gets nothing but its heartbeat
+
+**Given** a composition that fails once
+**When** 5 seconds have passed
+**Then** it is tried again, and the stream gets the page
+**And** after a second failure the stream stays open and waits for the next refresh
+
+**Given** open streams of 20 organizations
+**When** a refresh, or a reconnect of the listener, composes their pages
+**Then** never more than 2 compositions run at the same time, and a refresh that comes due meanwhile is skipped
+**And** a reconnect in the middle of a refresh is followed by one full round, so each open page has what happened while the connection was down
+
+**Given** an organization that was deleted while a stream was open
+**When** the next refresh comes
+**Then** the stream ends, and a new request gets the same 404 as for any unknown page
+
+**Given** a reader who is slow, with a page waiting for them
+**When** a newer page is composed
+**Then** only the newest page waits, and the heartbeat rests until the reader has caught up
+**And** once a stream has ended, the api holds nothing of it any more
+
+**Given** an api that is being stopped
+**When** a visitor opens a stream
+**Then** the answer is 503 with `Retry-After`
+
+> **Known limit.** Between two refreshes, a change without an event can stay unseen for up to 5 minutes.
+
+### Story 8.10: Refusals of a mail server
+
+As a subscriber,
+I want my emails to arrive although a mail server had a bad day,
+So that I can rely on them, and nobody writes for ever to an address that is gone.
+
+**Actor:** system — the worker's notification loop
+**Satisfies:** ROADMAP "Email notifications"; D13; ARCHITECTURE 5.6; DOMAIN (Subscriber); deferred 497; Epic 6 retrospective, item 7 (DR-4, DR-10)
+**Files:**
+- `src/modules/notification/infrastructure/smtp-email-sender.ts` and its spec;
+- `send-queued-email.handler.ts`, `delivery.repository.ts` and `subscriber.repository.ts` in `src/modules/notification/`;
+- `src/config/notification-env.ts` (`NOTIFICATION_RETENTION_DAYS` is at least 14) and `src/shared/testing/smtp-stub.ts`.
+
+**Verification layer:** unit (the table of answers, against the stub server) and integration (the pass, scoped to its own organizations)
+
+**Acceptance Criteria:**
+
+**Given** the answers that a mail server can give at each step, with and without an enhanced code
+**When** the story begins
+**Then** its spec has a table of them, with what WatchDog does today and what it will do, before the first change
+**And** each row of the table is a test case
+
+**Given** a refusal that names the recipient's address, as ARCHITECTURE 5.6 defines it
+**When** a delivery meets it
+**Then** the delivery is `failed` at once
+**And** any other refusal is tried again as after an outage, and a pass logs each of its codes once
+
+**Given** a confirmed subscriber with three deliveries in a row that ended `failed`
+**When** the first and the last were created 7 days apart
+**Then** the subscriber is `unsubscribed`, and the log has the number of such subscribers and no address
+**And** nobody is unsubscribed when the three came within 6 days, or when one between them was sent
+**And** one between them that was `abandoned` changes nothing
+
+**Given** somebody who was unsubscribed in this way
+**When** they subscribe and confirm again, and one delivery fails
+**Then** they stay `confirmed`, because only deliveries after the new confirmation count
+
+**Given** a mail server whose certificate is unknown, expired or made for another name
+**When** a delivery fails
+**Then** the log says which of the three it was, in WatchDog's own words
+
+> **Known limits.** A server that refuses an address without a code that says so is tried up to 8 times for each email. Failures older than `NOTIFICATION_RETENTION_DAYS` are deleted and do not count.
+
+### Story 8.11: Emails go out without pauses
+
+As a subscriber,
+I want the news of an incident while it still helps me,
+So that I do not read about it when it is over.
+
+**Actor:** system — the worker's notification loop
+**Satisfies:** ROADMAP "Email notifications"; ARCHITECTURE 5.6 ("Speed"); deferred 473; Epic 6 retrospective, item 8 (DR-7 to DR-9)
+**Files:**
+- `src/worker.ts` (the notification pass and its loop) and its specs;
+- `send-queued-email.handler.ts` in `src/modules/notification/`;
+- `README.md` (the measured speed).
+
+**Verification layer:** unit (the order and the loop, with a clock of the test's own), integration (the pass, scoped to its own organizations) and one measurement by hand
+
+**Acceptance Criteria:**
+
+**Given** more due emails than one pass can send, once with the default interval and once with `NOTIFICATION_PASS_INTERVAL_MS=60000`
+**When** the pass ends
+**Then** the next one begins at once, so a longer interval no longer cuts the time for sending
+**And** when nothing is due, or only for an organization whose sending just failed, the next one waits for the interval
+
+**Given** three organizations with due emails, one of them with a long queue, and a pass that has time for one email
+**When** six passes have run
+**Then** each organization has sent two
+
+**Given** a long queue
+**When** the worker's health is asked for
+**Then** it is healthy, and the other loops keep their times
+
+**Given** 500 due emails and a mail server on the same computer
+**When** they are sent
+**Then** the README states how many went out in a minute, and that a slower server makes it fewer
+
+### Story 8.12: A restart loses nothing, and the log keeps no secrets
+
+As the operator of the server,
+I want to stop and update WatchDog at any moment, and to show its log to somebody who helps me,
+So that no work is lost and no secret gets out.
+
+**Actor:** human — the operator of the server
+**Satisfies:** ROADMAP "Docker Compose" ("stop taking new work, finish in-flight work and event handlers"); ARCHITECTURE 4, 5.7 and 8; deferred 80, 112, 195 and 449; Epic 6 retrospective, item 9 (DR-5, DR-6, AV-6)
+**Files:**
+- `docker-compose.yml` (`stop_grace_period`), `src/api.ts`, and a new `src/api-lifecycle.integration.test.ts` in the pattern of `src/worker-lifecycle.integration.test.ts`;
+- `src/shared/db/postgres.ts`, `src/server/realtime/listener.ts` and `src/shared/db/sql-debug.ts` with its spec;
+- the subscriber routes in `src/modules/notification/commands/`.
+
+**Verification layer:** integration (real child processes) and unit (the log filter)
+
+**Acceptance Criteria:**
+
+**Given** the api, and in a second case the worker, with an event handler that still works in the database
+**When** the process gets SIGTERM
+**Then** the handler's work is committed before the database closes, and the process exits with 0
+
+**Given** an api whose database connection fails to close
+**When** it gets SIGTERM
+**Then** the failure is logged, and the process still exits
+
+**Given** a confirmation email that takes 40 seconds to send
+**When** `docker compose stop api` runs meanwhile
+**Then** Compose waits for it, because its limit for the api is 60 seconds
+**And** a spec fails when that limit is shorter than the longest time that an email may take
+
+**Given** a notice of Postgres that repeats a value, on the pool and on the listener's connection
+**When** it arrives
+**Then** the log has it through the same filter as a database error, and nothing is written past the logger
+
+**Given** a wrong or half-encoded link of an email, with its token
+**When** it is opened and answers 404 or 400
+**Then** the token is in no line of the log
+
+**Given** a subscriber route that refuses a request, with a 400 or a 429
+**When** the answer leaves
+**Then** it carries `Cache-Control: no-store`
+
+### Story 8.13: The edges of monitoring
+
+As an operator who relies on checks,
+I want them to stay inside the borders that WatchDog promises,
+So that a check never reaches what it must not, and no false alarm comes from a service that I archived.
+
+**Actor:** system — the worker's monitor loop
+**Satisfies:** ROADMAP "Monitoring worker" and "Draft auto-incidents"; D15; ARCHITECTURE 6.5; DOMAIN (the draft rule); deferred 163, 175, 179, 199 and 207; Epic 5 retrospective, items 2 and 4
+**Files:**
+- `src/modules/monitoring/domain/target-safety.ts` and its spec, `src/modules/monitoring/checks/guarded-connect.ts` and its spec;
+- `src/modules/incident/commands/create-draft-from-monitor/create-draft-from-monitor.handler.ts` and `src/modules/incident/database/incident.repository.ts`;
+- `src/modules/incident/monitor-draft.integration.test.ts`, `draft-reconciliation.integration.test.ts` and `record-check-result.integration.test.ts` in `src/modules/monitoring/`.
+
+**Verification layer:** unit (the table of addresses, the resolver) and integration (the draft path and the loop)
+
+**Acceptance Criteria:**
+
+**Given** a table of addresses, with each range that ARCHITECTURE 6.5 names, just inside and just outside of it
+**When** the guard judges them, once when a monitor is saved and once when it connects
+**Then** both give the answer that the table says, with and without the list of allowed ranges
+**And** an address in `64:ff9b::/96` gets the answer of the IPv4 address that it carries
+
+**Given** a name server that does not answer the first question and answers the second
+**When** a check runs
+**Then** the check goes on, and both questions together stay within the time limit of one
+**And** a name server that never answers makes a failed check, as today
+
+**Given** a check that is still running while its service is archived, or its monitor is disabled
+**When** it ends as the failure that reaches the threshold
+**Then** no draft opens
+**And** when it ends as a success, the result is stored and no state changes
+
+**Given** a draft that a person dismissed
+**When** the monitor loop runs again, and not only the command behind it
+**Then** the monitor is still checked, and no second draft opens for the same episode
+
+> **Accepted.** `/etc/hosts` is not read, when a monitor is saved and when it connects. ARCHITECTURE 6.5 says so.
+
+### Story 8.14: Nothing is deleted before its summary is safe
+
+As a visitor who looks at 90 days of uptime,
+I want each day to be summed up before its results are deleted,
+So that no day turns grey because of a fault that nobody saw.
+
+**Actor:** system — the worker's maintenance of results
+**Satisfies:** ROADMAP "Check results storage" ("expired partitions are dropped according to `CHECK_RESULTS_RETENTION_DAYS`"); D16; ARCHITECTURE 6.1; DOMAIN (retention); deferred 98, 144, 167, 171, 191 and 203
+**Files:**
+- one new migration in `db/migrations/` (the floor in the drop function, and the grants on `schema_migrations`);
+- `src/worker.ts`, `maintain-check-result-partitions.handler.ts` and `check-result-partition.repository.ts`;
+- `src/config/check-results-env.ts` and its spec, `.env.example`;
+- `check-result-partitions.integration.test.ts` and `uptime-rollups.integration.test.ts` in `src/modules/monitoring/`.
+
+**Verification layer:** unit (the settings) and integration (real partitions, dropped in a database schema or months of the test's own)
+
+**Acceptance Criteria:**
+
+**Given** an organization whose summary failed for a day that is older than the retention
+**When** maintenance runs
+**Then** the month of that day stays, and the log says why
+**And** once the summary succeeds, the next maintenance drops the month, and the day's numbers are still on the public page
+
+**Given** a summary that has failed for 30 days beyond the retention
+**When** maintenance runs
+**Then** the month is dropped, and the log names the days that are lost
+**And** an organization whose progress cannot be read keeps its months for the same time, and no longer
+
+**Given** the application's database role
+**When** it calls the drop function with fewer than 7 days, or writes to `schema_migrations`
+**Then** Postgres refuses it
+**And** the settings refuse fewer than 7 days for results and fewer than 90 for summaries, before the worker starts
+
+**Given** an organization that is deleted while the worker sums up its days
+**When** the summary fails for that reason
+**Then** the organization is skipped with one line at `info`, and the others go on
+**And** any other failure is still an `error`
+
+> **Decided in the way that can be undone.** The worker reads each organization's progress in a tenant transaction of its own and passes on the oldest day that is still needed. The function with the owner's rights reads no tenant table.
+
+### Story 8.15: The filter for secrets, in one go
+
+As a member who uses the AI features,
+I want secrets in my incident texts to stay out of what is sent to the AI,
+So that a password that somebody pasted does not leave the server.
+
+**Actor:** human — an authorized organization member; system — the AI gate
+**Satisfies:** AI.md 4.4; deferred 609 and 621; Epic 7 retrospective, item 2 and its lesson P1
+**Files:** `src/modules/ai/domain/clean-prompt-text.ts` and `clean-prompt-text.spec.ts`
+**Verification layer:** unit
+
+**Acceptance Criteria:**
+
+**Given** the forms in which a secret is written: the label in several languages, the separator or none, quotes, line breaks, formatting, one word or several, special characters
+**When** the story begins
+**Then** its spec has one table of all forms, with the text, what must be gone and what must stay, and today's result for each, before the first change
+**And** each row of the table is a test case
+
+**Given** a text of the table, and each text that the tests of today hold
+**When** the filter has cleaned it
+**Then** the secret is gone, and the words around it are still there
+**And** nothing that today's filter removes stays in the new one, except the rows that the table names with a reason
+
+**Given** ordinary sentences about passwords and keys, without one in them
+**When** the filter has cleaned them
+**Then** they are unchanged
+
+**Given** a text of 40,000 bytes of the worst kind for the filter
+**When** it is cleaned
+**Then** it takes less than 50 milliseconds, and twice the text takes at most three times as long
+
+**Given** the finished filter
+**When** AI.md 4.4 is read beside the table
+**Then** it says in one sentence which forms the filter can miss
+
+### Story 8.16: Two people edit one incident
+
+As a member who works on an incident together with others,
+I want to learn that somebody was faster than I was,
+So that my save does not wipe out their change without anybody noticing.
+
+**Actor:** human — an authorized organization member
+**Satisfies:** ROADMAP "Incidents"; D17; DOMAIN (Incident, Postmortem); deferred 73 and 521
+**Files:**
+- `update-incident` and `save-postmortem` in `src/modules/incident/commands/`, each on both surfaces;
+- `get-incident`, `get-postmortem` and a new `list-postmortem-versions` in `src/modules/incident/queries/`;
+- `incident.repository.ts` and `postmortem.repository.ts` in `src/modules/incident/database/`, and the response shapes in `src/modules/incident/dtos/`;
+- `incident-edit-concurrency.integration.test.ts` and `postmortem.integration.test.ts` in `src/modules/incident/`.
+
+**Verification layer:** integration (REST and GraphQL, with two transactions at once)
+
+**Acceptance Criteria:**
+
+**Given** an incident that two members have read
+**When** both save a change and name the `updatedAt` that they read
+**Then** the first save is stored, and the second answers 409 and changes nothing, also when both arrive at the same moment
+**And** the 409 says that the incident has changed and should be read again
+
+**Given** a save that names no `updatedAt`
+**When** it arrives
+**Then** it is stored, as today
+
+**Given** two changes of one incident within the same millisecond, or with a clock that stepped back between them
+**When** its `updatedAt` is read after each
+**Then** the second is later than the first
+**And** this holds for a new title, a new status, and an edit of the affected services alone
+
+**Given** an `updatedAt` exactly as the API returned it
+**When** it is sent back with an edit and nothing has changed since
+**Then** the edit is stored
+
+**Given** a postmortem with three versions
+**When** a member saves a fourth and names version 2 as the one they began with
+**Then** the answer is 409 and nothing is stored
+**And** naming version 3 stores version 4
+
+**Given** the same postmortem
+**When** a member lists its versions, or reads version 1
+**Then** the list has each version with its time and its author, the newest first, and version 1 has its whole text
+**And** a member of another organization gets the 404 of an unknown incident
+
+> **Constraint 2, surfaced.** The story changes two commands and adds one read. One rule holds for both commands, and without the read an overwritten version could not be brought back.
+
+### Story 8.17: Long lists come in pages
+
+As a member of an organization with years of history,
+I want lists to come in pages, the newest first,
+So that they stay quick and I can still reach the oldest entry.
+
+**Actor:** human — an authorized organization member
+**Satisfies:** ROADMAP "REST API" and "GraphQL API"; D4; audit finding F-14; ARCHITECTURE 7.2; deferred 553
+**Files:**
+- `list-incidents` in `src/modules/incident/queries/`, `list-maintenance` in `src/modules/maintenance/queries/` and `list-ai-drafts` in `src/modules/ai/queries/`, each with its repository;
+- one shared shape for `limit` and `after` in `src/shared/validation/`;
+- one migration with the indexes that the measurement asks for.
+
+**Verification layer:** unit (the shape) and integration (REST and GraphQL)
+
+**Acceptance Criteria:**
+
+**Given** 120 incidents, 120 maintenance windows and 120 AI drafts, several of them with the same time
+**When** a member turns the pages with `after` until one has fewer items than `limit`
+**Then** each item came exactly once, the newest first, over REST and over GraphQL
+**And** without `limit` a page has 50 items
+
+**Given** a `limit` of 0, 101 or 1.5, or an `after` that names nothing in the caller's organization
+**When** a page is asked for
+**Then** the answer is 400, and for `after` it says to begin with the first page
+**And** an id of another organization gets the same answer as an unknown one
+
+**Given** a filter, such as `status`
+**When** pages are turned with it
+**Then** every page keeps to the filter
+
+**Given** 20,000 incidents of one organization
+**When** the first and the last page are asked for
+**Then** each comes within 100 milliseconds on the owner's computer, and the spec states the numbers
+
+**Given** services, groups, a service's monitors and the timeline of one incident
+**When** they are listed
+**Then** they come whole, as today
+
+> **Known limit.** An item whose time is edited while somebody turns the pages can come twice or not at all (ARCHITECTURE 7.2).
+
+### Story 8.18: The API explains itself
+
+As a developer who writes a client for WatchDog,
+I want its documentation to name every answer that I can get,
+So that I do not find out by trial.
+
+**Actor:** human — the developer of a client
+**Satisfies:** FR26 ("Contract tests validate schemas; Swagger is available at `/api-docs`") and FR27; audit finding F-10; deferred 66 and 481
+**Files:**
+- `src/server/plugins/swagger.ts`, `src/shared/api/api-error.response.ts` and the routes under `src/modules/`;
+- a new spec beside `src/shared/api/contract/api-surface-parity.spec.ts`;
+- `package.json` (`generate:client-types`, with a fixed version of its tool) and `README.md`.
+
+**Verification layer:** unit (the spec over all routes) and integration (the finished description)
+
+**Acceptance Criteria:**
+
+**Given** the api, started with `pnpm` and started as Compose starts it
+**When** `/api-docs/json` is read
+**Then** it names WatchDog, says what WatchDog is, and has the version of `package.json`
+
+**Given** every REST route of WatchDog's own
+**When** its description is read
+**Then** it has the 400, 401, 403, 404, 409, 429 and 503 that the route can answer, each with the shape of an error
+**And** a spec fails for a route without the refusals of its kind: 400, 429 and 503 for all, 401 and 403 where a session is needed, and 404 where the path has an id
+**And** the apps of the integration tests fail when a REST route of WatchDog's own answers with a status that it does not describe, except 500
+
+**Given** a route's refusal in an integration test
+**When** its body is compared with the described shape
+**Then** they match
+
+**Given** the description of the api
+**When** `pnpm run generate:client-types` runs twice, on two days
+**Then** it uses the version of the tool that `pnpm-lock.yaml` has, and both results are equal
+**And** the result compiles
+
+**Given** every query, mutation and subscription in the GraphQL schema
+**When** a client reads the schema
+**Then** each has a description, and a spec fails for one without
+**And** each mutation is still exercised over GraphQL
+
+### Story 8.19: The public page answers 100 requests a second
+
+As a visitor who opens the status page during an outage,
+I want it to appear at once although everybody else opens it too,
+So that I learn what is going on when it matters most.
+
+**Actor:** human — a visitor of the public page
+**Satisfies:** ROADMAP "Full test suite" (its load test); D5 and D18; ARCHITECTURE 9 ("The load test"); deferred 573 and 617
+**Files:**
+- `src/modules/status-page/queries/get-public-status-page/get-public-status-page.handler.ts`, and `src/shared/utils/single-flight.ts` or a sibling of it;
+- `src/modules/status-page/database/public-status.repository.ts` and `src/modules/notification/database/public-history.repository.ts`;
+- `tests/load/load.js` and `tests/load/smoke.js`, which ask only `/live` today, and a script that fills a database of its own for them;
+- `README.md` (how to run it, and the numbers).
+
+**Verification layer:** unit (the sharing), integration (the two queries) and the load test, run by hand
+
+**Acceptance Criteria:**
+
+**Given** 50 requests for one organization's page that arrive while it is being composed
+**When** they are answered
+**Then** one further composition served them all, and each page has every change that was committed before its request arrived
+**And** a composition that fails is answered to those who waited for it, and the next request composes again
+
+**Given** requests for two organizations at the same moment
+**When** they are answered
+**Then** nobody gets the other organization's page
+
+**Given** an organization that has just grown to 500 services with 90 days each, before Postgres has counted its rows
+**When** its uptime is read
+**Then** it takes less than half a second on the owner's computer (2.2 seconds today)
+
+**Given** an open incident with 5,000 entries while it was a draft and 5,000 after that
+**When** the page and the feed are read
+**Then** each takes less than one second on the owner's computer (up to 4.5 seconds today), and shows the same entries as before
+
+**Given** 20 public services with 90 days each and 3 open incidents, on the owner's computer
+**When** the k6 load test asks for the page 100 times a second for one minute
+**Then** no answer fails, and 95 of 100 come within 300 milliseconds
+**And** the README has the numbers, the date, the computer, and the higher `PUBLIC_RATE_LIMIT_MAX` that the tested api needs, because all requests come from one address
+
+> **Known limit.** The number holds for one organization's page of this size. The README also states the measured time of a page with 100 services, without a promise.
+
+### Story 8.20: Every check runs on GitHub
+
+As the owner of WatchDog,
+I want GitHub to try what a user would try, on every change,
+So that a green mark means that WatchDog works, and a red one means that it does not.
+
+**Actor:** system — GitHub Actions
+**Satisfies:** NFR28 ("Unit, integration, Cucumber/Gherkin E2E, and k6 load tests exist for the v1 workflows") and NFR30 ("GitHub Actions runs check, unit tests, migrations, integration tests, E2E tests, k6 smoke, and Docker build validation"); audit finding F-11; ARCHITECTURE 9; deferred 453 and 593; Epic 3 retrospective, item 21
+**Files:**
+- `.github/workflows/ci.yml`, `docker-compose.yml` and `docker-compose.backplane.yml`;
+- `tests/compose/`, `tests/load/smoke.js`, and new scenarios beside those in `tests/admin/`;
+- `package.json` (`test:integration`), and a new spec that reads the workflow and the Compose files.
+
+**Verification layer:** the workflow itself, and unit (the spec)
+
+**Acceptance Criteria:**
+
+**Given** the built image, running in the `compose` job
+**When** the Compose test asks it for a public page, a feed and an unknown page
+**Then** they answer 200, 200 and 404
+
+**Given** the same running image
+**When** the k6 smoke test asks for the public page for ten seconds, with a fixed version of k6
+**Then** the job fails if one answer fails, and it states no speed
+**And** the workflow sets a `PUBLIC_RATE_LIMIT_MAX` above the test's own requests
+
+**Given** the workflows of version 1 in ROADMAP's list, the AI ones with the fake provider
+**When** `pnpm run test:e2e` runs
+**Then** each has a scenario, and the spec names each one that has none, with the suite that proves it instead
+
+**Given** Compose and the workflow
+**When** `pnpm run test` runs
+**Then** a spec fails if an image has no fixed version, if the two use different versions of Mailpit, or if a job has no time limit
+
+**Given** a computer with 22 processors
+**When** `pnpm run test:integration` runs
+**Then** at most 14 files run side by side, and the run stays below 60 database connections
+**And** a computer for which Node chooses fewer, such as GitHub's, runs as many as today
+
+**Given** a test file that never ends
+**When** its job runs on GitHub
+**Then** the job is stopped at its time limit and is red
+
+**Given** a pull request, and a push to `master`
+**When** the workflow has run
+**Then** every check of ROADMAP's CI line has run, and the workflow has no step that deploys
+
+### Story 8.21: Version 1.0.0
+
+As somebody who finds WatchDog on GitHub,
+I want one page that says in plain words what it can do and how to start it,
+So that I can decide whether to try it.
+
+**Actor:** human — the owner, who publishes the version
+**Satisfies:** D6; ROADMAP section 2, phase 6; Epic 7 retrospective, item 4
+**Files:**
+- `README.md`, `package.json` (0.1.0 becomes 1.0.0) and a new `docs/releases/1.0.0.md`, which becomes the text of the release;
+- `docs/bmad/implementation-artifacts/deferred-work.md` and `sprint-status.yaml` (what is left for later).
+
+**Verification layer:** by hand, by the owner, and unit (the version)
+
+**Acceptance Criteria:**
+
+**Given** the one trial of the AI features with the real AI, which only the owner starts
+**When** it has not happened yet
+**Then** it is done first, and a finding is repaired or named on the page
+
+**Given** a fresh clone on a computer that has only Docker, Node and pnpm
+**When** somebody follows the README word by word
+**Then** they see a public page, an email in Mailpit and the API documentation
+**And** each command in the README was run once for this story
+
+**Given** the page for version 1.0.0
+**When** the owner reads it
+**Then** it says in plain words what WatchDog can do, what it cannot do yet, its limits with their numbers, the load test's result, and how to start it
+**And** each sentence that promises something names the test or the document behind it in the story's spec
+
+**Given** `package.json`, the API documentation and the page
+**When** `pnpm run test` runs
+**Then** a spec fails if they name different versions
+
+**Given** the merged pull request, with green checks on `master`
+**When** the owner presses the button that Claude names
+**Then** GitHub shows version 1.0.0 with the page as its text
+**And** nothing is deployed anywhere

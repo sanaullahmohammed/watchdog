@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-06-2026 12:00
-last_updated: 12-31-2026 08:41
+last_updated: 12-31-2026 11:14
 project: watchdog
 project_key: NOKEY
 tracking_system: file-system
@@ -131,6 +131,27 @@ development_status:
   epic-7-retrospective: done
 
   epic-8: backlog
+  8-1-rest-stores-what-was-sent-or-refuses-it: backlog
+  8-2-refuse-what-cannot-be-stored-and-say-why: backlog
+  8-3-every-setting-reaches-the-server: backlog
+  8-4-stand-behind-one-proxy: backlog
+  8-5-the-live-connection-refuses-politely: backlog
+  8-6-no-answer-fills-the-memory: backlog
+  8-7-a-limit-for-signed-in-people: backlog
+  8-8-live-connections-end-when-nobody-is-there: backlog
+  8-9-the-public-page-stays-fresh: backlog
+  8-10-refusals-of-a-mail-server: backlog
+  8-11-emails-go-out-without-pauses: backlog
+  8-12-a-restart-loses-nothing-and-the-log-keeps-no-secrets: backlog
+  8-13-the-edges-of-monitoring: backlog
+  8-14-nothing-is-deleted-before-its-summary-is-safe: backlog
+  8-15-the-filter-for-secrets-in-one-go: backlog
+  8-16-two-people-edit-one-incident: backlog
+  8-17-long-lists-come-in-pages: backlog
+  8-18-the-api-explains-itself: backlog
+  8-19-the-public-page-answers-100-requests-a-second: backlog
+  8-20-every-check-runs-on-github: backlog
+  8-21-version-1-0-0: backlog
   epic-8-retrospective: optional
 
   epic-9: done
@@ -149,7 +170,6 @@ development_status:
   9-13-sql-debug-logging-never-prints-parameter-values: done
   9-14-the-runtime-role-cannot-hard-delete-a-service: done
   epic-9-retrospective: done
-
 # Action items committed during retrospectives. Copied on 2026-10-06 from the
 # Epic 2 and Epic 3 retrospectives, which stay as written; see
 # planning-artifacts/sprint-change-proposal-2026-10-06.md section 5.6.
@@ -447,7 +467,7 @@ action_items:
       a prefix hangs on its name; the table of languages comes first (DR-1; before
       Epic 8)"
     owner: "dev loop"
-    status: open
+    status: done
     ref: "docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md"
   - id: "epic-7-retro-item-2-secrets-filter-in-one-go"
     epic: 7
