@@ -287,7 +287,7 @@ What WatchDog sets or checks itself, rather than trusting the model:
 
 - `status` is the one that was asked for.
 - Each line of a drafted timeline must cite an entry. WatchDog takes its time from that entry, and drops a line that cites none.
-- A message that names a service the public page does not show, affected or not, gets a caveat that says so, with the service's name.
+- A message that names a service the public page does not show, affected or not, gets a caveat that says so, with the service's name. WatchDog finds the name also with most endings, and in Hebrew and Arabic with the letters that are joined to its front. It can miss other forms, such as a translation, a changed stem, or the name at the end of a longer word. So the person who approves the message looks for it as well.
 - Each text of a postmortem holds at most 4,000 characters, its timeline at most 50 lines and its follow-ups at most 20. The instructions ask for no more, and for the most important lines. Of an answer with more lines the draft keeps the first ones, and a caveat says so.
 - `rootCause` is null unless an entry states the cause. The instructions ask for this, and only a person can check it.
 

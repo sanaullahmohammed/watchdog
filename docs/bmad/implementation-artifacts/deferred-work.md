@@ -2,7 +2,7 @@
 
 Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - **`target:`** Every entry ends with a `target:` line. It names the one epic or trigger that should pick the entry up. The delivery order of epics is owned by ROADMAP section 2 (see `epics.md` Epic List).
-- **"Epic 8 (default)"** means no source names an earlier point. Epic 8 is release readiness.
+- **Places since 2026-12-31.** The plan of Epic 8 gave each open entry one place: a story, "After version 1" or "Accepted for version 1", the last two with the reason. `docs/bmad/planning-artifacts/epic-8-open-decisions.md` has the whole list. A new entry names a story of Epic 8 or "After version 1". Before that day, "Epic 8 (default)" meant that no source named an earlier point.
 - **"AGENTS.md edit"** is housekeeping for the dev loop, done with the next change to AGENTS.md.
 - **"Genesis edit (owner)"** changes a document in `docs/genesis/` first, as the project policy requires. An edit that belongs to a code change goes with that change.
 - **Several source specs on one entry** means it merges duplicates of one defect.
@@ -12,74 +12,74 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `spec-9-1-graphql-service-validation.md`
   summary: `description` has no `maxLength` in the create or update request schemas, so an arbitrarily long description is stored on both surfaces.
   evidence: Review Triage Log #18; both schemas declare `description` as a bare `Type.String`. Fixing it edits the TypeBox schemas, which Story 9.1 may not.
-  target: Epic 8 (default).
+  target: Story 8.2 (planned 2026-12-31).
 - source_spec: `spec-9-1-graphql-service-validation.md`
   summary: `displayOrder` at or above 2^31 overflows the integer column and answers a masked 500 over REST only (GraphQL's signed 32-bit `Int` refuses it itself); the schemas set a minimum but no maximum.
   evidence: Review Triage Log #19; probe showed both validators accept 2147483648 and the column is `integer`.
-  target: Epic 8 (default).
+  target: Story 8.2 (planned 2026-12-31).
 - source_spec: `spec-9-1-graphql-service-validation.md`, `spec-9-4-graphql-maintenance-validation.md`, `spec-9-6-read-service-groups.md`, `spec-epic-9-retro-1a-service-read-ids.md`, `spec-5-2-list-a-services-monitors.md`
   summary: A uuid is not canonical when it reaches Postgres, and the caller gets a masked 500 instead of a 400. Two forms. `urn:uuid:<uuid>` passes the uuid format of both TypeBox and ajv, and Postgres refuses it. The same service UUID written in two letter cases passes `assertNoDuplicates` (an exact string compare) and hits the `maintenance_services` primary key, an unmapped 23505; incident `affectedServices` is likely the same. Every `format: 'uuid'` check is affected: the REST route params, the GraphQL mutation and read ids (`service(id)`, `incident(id)` over REST too, `incidentTimeline(id)`, `maintenanceWindow(id)`, `serviceGroup(id)`, `GET /api/v1/service-groups/:id`, and Story 5.2's `monitors(serviceId)` and `GET /api/v1/services/:serviceId/monitors`), and ids inside request bodies: `affectedServices[].serviceId` on incident create and update, `serviceGroupId` on service create and update, the service ids of maintenance schedule and update, and, since Epic 7, `incidentId` of a request for an AI draft and `aiDraftId` on a posted update and a move, and, since story 7.9, the reads of AI drafts (`aiDraft(id)`, `GET /api/v1/ai/drafts/:id` and the `incidentId` filter of `aiDrafts` and `GET /api/v1/ai/drafts`). A posted update also announces the incident's id as the request spelled it (`incident.update_posted`), so a listener that compares ids as text misses one written in capital letters. Decide whether `assertUuid` and the schemas should require the plain lowercase form, or normalize ids; one change could fix both.
   evidence: Story 9.1 Review Triage Log #20, Story 9.4 #15 and #16, Story 9.6 #6, retro 1a #13, and Story 5.2 E1/E5/B2. `typebox-guard.ts:78` checks `format: 'uuid'` only, and the `ajv-formats` uuid regex allows the `urn:uuid:` prefix. `maintenance.repository.ts` maps only 23503. The retro 1c review reproduced the `urn:uuid:` case for `incident(id)` and `incidentTimeline(id)` over both surfaces. Story 7.6 (2026-12-28) reproduced it for `POST /api/v1/ai/incident-update-drafts`, and the event's id in capital letters. Pre-existing on both surfaces.
-  target: Epic 8 (default).
+  target: Story 8.2 (planned 2026-12-31).
 - source_spec: `spec-9-1-graphql-service-validation.md`, `spec-9-3-graphql-incident-validation.md`
   summary: Whitespace-only text is stored on both surfaces: service names, and an incident `message` on create and transition, whose schemas have `minLength: 1` without post-update's `pattern: '\S'`. Whether to refuse it is a product rule.
   evidence: Story 9.1 Review Triage Log #21 and Story 9.3 #14. Pre-existing on REST and GraphQL. Fixing it edits the TypeBox schemas.
-  target: Epic 8 (default).
+  target: Story 8.2 (planned 2026-12-31).
 - source_spec: `spec-9-2-anonymous-graphql-rate-limit.md`
   summary: Authenticated callers are never rationed, and sign-up is open, so anyone can mint a session that exempts them from the GraphQL limit. Decide on an authenticated limit before production exposure.
   evidence: `isRationedGraphqlRequest` exempts any valid session; Better Auth sign-up needs no invitation.
-  target: Before production exposure (Epic 8 at the latest).
+  target: Story 8.7 (planned 2026-12-31). Earlier note: Before production exposure (Epic 8 at the latest).
 - source_spec: `spec-9-1-graphql-service-validation.md`, `spec-9-4-graphql-maintenance-validation.md`, `spec-5-1-create-and-update-a-monitor.md`
   summary: REST bodies go through Fastify's default ajv options, which differ from GraphQL and from the handler's own schema check, and Postgres refuses what none of them stops. Every slice behaves this way, so it is one cross-cutting change, since the global options affect every REST route. (1) `null` is coerced (`coerceTypes`) to `0`, `false` or `""` before the handler, so REST accepts nulls GraphQL refuses and stores different values where GraphQL stores NULL: `displayOrder: null` gives 0, `enabled: null` becomes `false`, and a maintenance `description: null` on schedule or update is stored as `""` through the union's string branch. (2) Unknown keys are silently stripped (`removeAdditional`): a PATCH carrying `type`, a misspelled `config` key, and a misspelled `aiDraftId` on a posted update or a move, which publishes the text without the record of its approval (story 7.6). (3) A U+0000 character in a string field (a monitor's name or keyword, a service's name) reaches Postgres, which rejects it in `text` and `jsonb`; the unmapped error is masked as a 500 instead of a 400. Unverified for monitors; for an incident's message it was tried on 2026-12-28 (500 over REST for a posted update and a move, and over GraphQL for a posted update). The class is pre-existing for every slice. Settle which behaviour is intended.
   evidence: Story 9.1 Review Triage Log #22 and the Story 9.4 spec review probe (real Fastify with `updateMaintenanceRequestDtoSchema` answered `PATCH {"description":null}` with 200 and `{"description":""}`); Story 5.1 Review Triage Log loop-1 E1/E2/B11/E3 (`src/server/build-app.ts:36-40` sets only `keywords`, leaving `removeAdditional` and `coerceTypes` at Fastify's defaults) and loop-1 E11 and pass-2 E5 (settle (3) by sending `"name": "a\u0000b"` to `POST /api/v1/monitors` and reading the status). The retro 1a entry on REST-versus-GraphQL row comparison would catch a regression of (1).
-  target: Epic 8 (default).
+  target: Story 8.1 (planned 2026-12-31).
 - source_spec: `spec-9-2-anonymous-graphql-rate-limit.md`
   summary: The anonymous GraphQL limiter looks up the session before checking the bucket, so a caller replaying a validly signed but signed-out session token costs one session query per request even after its bucket is spent. Unsigned or forged cookies cost nothing, because Better Auth refuses them before querying.
   evidence: Story 9.2 Review Triage Log #4; `node_modules/better-auth/dist/api/routes/session.mjs` returns null on a failed signed-cookie check before any query. Revisit with the 9.2 authenticated-limit entry.
-  target: Before production exposure (Epic 8 at the latest).
+  target: Accepted for version 1 (owner, 2026-12-31): It costs 0.7 ms of processor time beside the 0.8 ms of the refusal itself (measured 2026-12-31), and nobody else waits for it. Earlier note: Before production exposure (Epic 8 at the latest).
 
 ## From Story 9.3 (2026-10-07)
 
 - source_spec: `spec-9-3-graphql-incident-validation.md`, `spec-9-4-graphql-maintenance-validation.md`
   summary: A date that passes ajv's `date-time` on both surfaces can still be refused by Postgres as a masked 500. This covers an incident's `startedAt` and a maintenance window's `scheduledStartAt` and `scheduledEndAt`, and there are two causes. Year 0000, such as `0000-01-01T00:00:00Z`, is refused with "date/time field value out of range". An offset that pushes the instant past year 9999, such as `9999-12-31T23:59:59-23:59`, becomes a `Date` that postgres.js sends as `+010000-01-01T23:58:59.000Z`, and Postgres refuses that with "time zone displacement out of range". Postgres itself stores far later years, so the fix is to bound the accepted years, or to change how dates are serialized.
   evidence: Story 9.3 spec review probe and Review Triage Log #16, and Story 9.4 #14. ajv-formats accepts year 0000, and `new Date` parses it. Both Postgres errors were reproduced with a `::timestamptz` cast on 2026-10-09. postgres.js serializes a `Date` with `toISOString()` (`node_modules/postgres/src/types.js:31`). Pre-existing on REST and GraphQL.
-  target: Epic 8 (default).
+  target: Story 8.2 (planned 2026-12-31).
 - source_spec: `spec-9-3-graphql-incident-validation.md`
   summary: `affectedServices` has no `maxItems`, so a very long list is validated in full before refusal; the message is capped at ten fields but the work is not.
   evidence: Story 9.3 Review Triage Log #15; bounded by the body limit, pre-existing on both surfaces.
-  target: Epic 8 (default).
+  target: Story 8.2 (planned 2026-12-31).
 
 ## From Story 9.5 (2026-10-07)
 
 - source_spec: `spec-9-5-organization-slug-rule.md`
   summary: Better Auth's `POST /api/auth/organization/check-slug` still answers "available" for an untaken slug outside the rule, which create then refuses with `INVALID_ORGANIZATION_SLUG`. Apply the rule there too (a `hooks.before` on that path) or disable the endpoint, before any client relies on it.
   evidence: Story 9.5 Review Triage Log #3; `crud-org.mjs:151-159` checks only existence. No WatchDog code calls it today.
-  target: Before any client calls `check-slug`; Epic 8 (default) otherwise.
+  target: Story 8.2 (planned 2026-12-31). Earlier note: Before any client calls `check-slug`; Epic 8 (default) otherwise.
 
 ## From Story 9.6 (2026-10-07)
 
 - source_spec: `spec-9-6-read-service-groups.md`
   summary: The admin GraphQL `Service` type exposes `serviceGroupId` but no `group: ServiceGroup` field, so a client joins services to groups itself. Decide whether to add the field.
   evidence: Story 9.6 Review Triage Log #7; changing `Service` was outside Story 9.6.
-  target: When a client needs services with their groups; Epic 8 (default) otherwise.
+  target: After version 1 (owner, 2026-12-31): A client can join the two lists itself. It comes when a client asks for it. Earlier note: When a client needs services with their groups; Epic 8 (default) otherwise.
 - source_spec: `spec-9-6-read-service-groups.md`
   summary: REST route schemas declare only their success response, so the generated API description shows no 400, 401 or 404. Settle with API documentation (audit F-10, Epic 8).
   evidence: Story 9.6 Review Triage Log #8; pre-existing across every route.
-  target: Epic 8 (API documentation, audit F-10).
+  target: Story 8.18 (planned 2026-12-31). Earlier note: Epic 8 (API documentation, audit F-10).
 
 ## From Story 9.7 (2026-10-07)
 
 - source_spec: `spec-9-7-read-one-incident.md`
   summary: Two clients editing one incident from separate reads still silently drop each other's affected services, because `PATCH`/`updateIncident` replaces the whole list with no precondition and the detail read carries no `updatedAt` or version. Decide on optimistic concurrency (a version or `updatedAt` precondition) before more than one operator edits at once.
   evidence: Story 9.7 Review Triage Log #6; `update-incident.handler.ts` replaces the list unconditionally. Pre-existing in the edit; the new read makes the single-client round trip safe, not the two-client one.
-  target: Before two operators edit one incident at once.
+  target: Story 8.16 (planned 2026-12-31). Earlier note: Before two operators edit one incident at once.
 
 ## From Story 9.9 (2026-10-07)
 
 - source_spec: `spec-9-9-close-auth-pool.md`
   summary: No test proves the api's shutdown finishes `fastify.close()` (drain, auth pool) before `closeDbConnection()`; removing `syncClose: true` would pass every suite.
   evidence: Story 9.9 Review Triage Log #7. A meaningful test spawns the api, starts a slow event handler, sends SIGTERM and checks the handler's database work completed.
-  target: Epic 8 (boot and container checks, audit F-11).
+  target: Story 8.12 (planned 2026-12-31). Earlier note: Epic 8 (boot and container checks, audit F-11).
 
 ## From Story 9.13 (2026-10-08)
 
@@ -97,53 +97,53 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `spec-9-14-revoke-service-delete.md`
   summary: Because the runtime role can insert and delete rows in dbmate's `schema_migrations`, a migration can be recorded as applied when it never ran (or hidden), so a revoke like this story's could appear applied while absent; a bare `dbmate up` or `down` as that role does exactly this. The fix is a migration revoking `watchdog_app`'s privileges on `schema_migrations`.
   evidence: Story 9.14 Code Map.
-  target: Epic 8 (default).
+  target: Story 8.14 (planned 2026-12-31).
 
 ## From Epic 9 retro item 1a (2026-10-08)
 
 - source_spec: `spec-epic-9-retro-1a-service-read-ids.md`
   summary: The REST-versus-GraphQL row comparison covers service create only; service update and service-group create and update are not compared, though REST's null coercion can store different values there.
   evidence: Review Triage Log #8; `service-input-validation.integration.test.ts` "stores the same columns over REST and GraphQL" creates only. Settle it with the REST request options entry.
-  target: Epic 8 (default).
+  target: Story 8.1 (planned 2026-12-31).
 
 ## From Epic 9 retro item 2 (2026-10-08)
 
 - source_spec: `spec-epic-9-retro-2-worker-health-idle-passes.md`
   summary: The api lists `closeDbConnection` unguarded in graceful-server's `closePromises` with `syncClose: true`, so a rejection there skips the remaining steps and the exit, the gap the worker's `closeWorker` now closes.
   evidence: Review Triage Log #12; `src/api.ts:34` lists `closeDbConnection` bare, `:25` sets `syncClose: true`, and the comment at `:19-24` describes the skip. Pre-existing.
-  target: The next change to `src/api.ts`; Epic 8 (default) otherwise.
+  target: Story 8.12 (planned 2026-12-31). Earlier note: The next change to `src/api.ts`; Epic 8 (default) otherwise.
 
 ## From Epic 9 retro item 4 (2026-10-09)
 
 - source_spec: `spec-epic-9-retro-4-shared-test-helpers.md`
   summary: Maintenance suites still define their own window fixture, which duplicates the shared `scheduleMaintenance`: `schedule` in `end-maintenance` and `read-maintenance`, and `createWindow` in `maintenance-input-validation`. Item 4 named only `createService`, `createGroup`, `declare`, `capturing` and `gql`, so these stayed. (`schedule-maintenance`'s and `maintenance-input-validation`'s `schedule` return the raw response for the test to assert on, so those are not fixtures.)
   evidence: Review Triage Log #3; `grep -rnE "(function|const) (schedule|createWindow)\b" src --include='*.test.ts'`.
-  target: The next story that touches a maintenance suite.
+  target: After version 1 (owner, 2026-12-31): Tests only, no effect on users. The next change of those suites takes it along. Earlier note: The next story that touches a maintenance suite.
 - source_spec: `spec-epic-9-retro-4-shared-test-helpers.md`
   summary: 22 test files still declare `const ORIGIN = 'http://localhost:3000'`, a copy of `TEST_ORIGIN` from `src/shared/testing/tenant.ts`. Migrated files now send both: the fixtures send `TEST_ORIGIN`, the file's own requests send `ORIGIN`.
   evidence: Review Triage Log #4; `grep -rln "const ORIGIN = 'http://localhost:3000'" src`.
-  target: The next story that touches one of those suites.
+  target: After version 1 (owner, 2026-12-31): Tests only. The next change of each file takes it along. Earlier note: The next story that touches one of those suites.
 
 ## From Story 5.6 (2026-10-16)
 
 - source_spec: `spec-5-6-record-a-check-result-and-count-consecutive-failures.md`
   summary: Recording a check result can deadlock with an organization delete. The record takes the monitor's row lock, then the foreign key's `for key share` on `"organization"`; the delete takes the organization row, then cascades into `monitors`. Postgres aborts one after 1 s, so either the org delete fails once or one result for a dying organization is lost. The fix reverses 5.6's frozen lock-first order or locks a Better Auth row from monitoring. The 5.6 Code Map's "no deadlock path" is wrong for this case.
   evidence: Review Triage Log B3; the migration's own note at `db/migrations/20261009130000_create_check_results.sql:84`. Deferred by the owner at the start of Story 5.7 (2026-10-16). Settle with a concurrency test racing an org delete against `recordCheckResultCommand`.
-  target: Epic 8 (default).
+  target: Accepted for version 1 (owner, 2026-12-31): Postgres ends it after a second. At most one result of an organization that is being deleted is lost, or the deletion is repeated.
 
 ## From Story 5.9 (2026-10-16)
 
 - source_spec: `spec-5-9-run-checks-on-the-worker-s-own-loop.md`
   summary: The real worker's SIGTERM path is now tested, but shutdown's use of `closeWorker` (the pool still ends when `app.close()` fails, DR-4) is proven only by the `closeWorker` unit-level test. Shutdown calling `app.close()` and `closeDbConnection()` directly would pass every happy-path test. Settling it needs a fault-injection seam in `startWorker`.
   evidence: Review of Story 5.9; the retro item 2 shutdown entry, removed with this story, had this half still open.
-  target: Epic 8 (default).
+  target: Accepted for version 1 (owner, 2026-12-31): The rule itself has a test. What is left is one call, and it would need a seam built only for a test.
 
 ## From Story 5.12 (2026-10-17)
 
 - source_spec: `spec-5-12-fill-the-90-day-uptime-in-the-public-payload.md`
   summary: `ROLLUP_RETENTION_DAYS` accepts values below 90. Pruning would then empty the older part of every public 90-day bar, and those days would read as "no checks ran". The minimum could be the window length.
   evidence: Review Triage Log E1; `src/config/check-results-env.ts` (minimum 1, from 5.11's frozen rule); DOMAIN, Public status page.
-  target: Epic 8 (default).
+  target: Story 8.14 (planned 2026-12-31).
 
 ## From Story 5.13 (2026-10-17)
 
@@ -154,7 +154,7 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `spec-5-13-order-the-admin-timeline-by-sequence-not-the-clock.md`
   summary: The `incident_updates_sequence` backfill and its `setval` run only against an empty table in CI, and no test starts from pre-migration data. They were checked by hand on 119 local rows.
   evidence: Review pass 1, B9/V1. The repo has no pattern for testing a migration against existing rows. Settle it with one if a later migration also backfills.
-  target: Epic 8 (default).
+  target: Accepted for version 1 (owner, 2026-12-31): It has run. A new installation has no such rows.
 
 ## From the Epic 5 retrospective (2026-10-17)
 
@@ -162,58 +162,58 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `spec-5-6-record-a-check-result-and-count-consecutive-failures.md`, `spec-5-15-open-a-draft-when-a-monitor-breaches-its-threshold.md`, `spec-5-16-reconcile-missed-drafts-each-pass.md`
   summary: The two draft paths disagree about archived services. A check in flight when its service is archived can still open a critical draft through the event path, while the 5.16 reconciler never would. The window is one check timeout. Make the event path refuse an archived service and a disabled monitor, as the reconciler does, and test it by archiving mid-flight.
   evidence: Epic 5 retro DR-2. 5.6 rejected E2 ("A service archived while its check is in flight still gets state events") on the premise that "5.10 and 5.15 consumers read the service themselves". 5.10 does (`recompute-service-status.integration.test.ts:680`); 5.15 does not (`create-draft-from-monitor.handler.ts` never reads the service, and `insertDraftIfAbsent` in `incident.repository.ts` checks only other incidents); `listAtThreshold` in `monitor.repository.ts` filters `m.enabled and s.archived_at is null`. No case in `monitor-draft.integration.test.ts` or `record-check-result.integration.test.ts` archives a service.
-  target: Epic 8 (default); Epic 5 retro item 2.
+  target: Story 8.13 (planned 2026-12-31). Earlier note: Epic 8 (default); Epic 5 retro item 2.
 - source_spec: `spec-5-3-keep-check-results-in-monthly-partitions.md`, `spec-5-11-refresh-daily-uptime-rollups.md`
   summary: Partition retention does not wait for a failed rollup. `runWorkerPass` runs partition maintenance whatever `orgFailed` says, so an organization whose refresh fails on every pass for `CHECK_RESULTS_RETENTION_DAYS` (30) loses those days; they are logged as "lost to retention". Decide whether maintenance should skip, or keep, the months an unrefreshed organization still needs.
   evidence: Epic 5 retro DR-3; `src/worker.ts` runs maintenance after the organization loop whatever `failed` is, and `check-result-partitions.integration.test.ts:559` and `:583` pin that it still runs. ARCHITECTURE 6.1 now records the exception.
-  target: Epic 8 (default).
+  target: Story 8.14 (planned 2026-12-31).
 - source_spec: `spec-5-3-keep-check-results-in-monthly-partitions.md`
   summary: The `SECURITY DEFINER` drop function takes any retention of at least 1 day from `watchdog_app`, so the append-only revoke on `check_results` does not stop the application role dropping every month but the current one. A floor on the argument (or on `CHECK_RESULTS_RETENTION_DAYS`) is a genesis decision, since ARCHITECTURE 6.1 decided the argument is passed in.
   evidence: Epic 5 retro DR-3; `db/migrations/20261009130000_create_check_results.sql` (`p_retention_days < 1` is the only check) and `src/config/check-results-env.ts` (minimum 1).
-  target: Epic 8 (default), changing ARCHITECTURE 6.1 first (owner).
+  target: Story 8.14 (planned 2026-12-31). Earlier note: Epic 8 (default), changing ARCHITECTURE 6.1 first (owner).
 - source_spec: `spec-5-1-create-and-update-a-monitor.md`
   summary: The target guard leaves NAT64 and CGNAT open. A hostname whose AAAA record is `64:ff9b::a9fe:a9fe` reaches `169.254.169.254` on a host with a NAT64 gateway. Classify `64:ff9b::/96` and `64:ff9b:1::/48` by the IPv4 address they embed, as IPv4-mapped addresses already are, and decide CGNAT (`100.64.0.0/10`). Change ARCHITECTURE 6.5 first.
   evidence: Epic 5 retro DR-5 and decision 3. ARCHITECTURE 6.5 lists the ranges the rule does not classify; the omission is a recorded decision (spec-5-1 B4/B5/E6/E7) with no reason given.
-  target: Before production exposure; Epic 5 retro item 4 (owner decides the rule, then the dev loop).
+  target: Story 8.13 (planned 2026-12-31). Earlier note: Before production exposure; Epic 5 retro item 4 (owner decides the rule, then the dev loop).
 - source_spec: `spec-5-1-create-and-update-a-monitor.md`, `spec-5-4-http-and-keyword-checks-behind-the-target-guard.md`
   summary: The check-time guard uses the same one-try resolver as configure time, so one dropped DNS packet is a failed check, and a hostname known only to `/etc/hosts` never resolves at check time. Decide whether the connect-time guard should retry, and how it should treat `/etc/hosts`.
   evidence: Epic 5 retro DR-6. `guardHost` falls back to `defaultLookup` (`guarded-connect.ts:122`), which is `new Resolver({ timeout, tries: 1 })` (`target-safety.ts:279`). ARCHITECTURE 6.5 now says both times share it.
-  target: Epic 8 (default).
+  target: Story 8.13 (planned 2026-12-31).
 - source_spec: `spec-5-4-http-and-keyword-checks-behind-the-target-guard.md`
   summary: A server that ignores `accept-encoding: identity` and returns gzip makes a keyword check search compressed bytes.
   evidence: Epic 5 retro, lower findings; `src/modules/monitoring/checks/http-check.ts:56`; spec-5-4 E2.
-  target: Epic 8 (default).
+  target: After version 1 (owner, 2026-12-31): Rare, and the check fails loudly instead of passing wrongly.
 - source_spec: `spec-5-9-run-checks-on-the-worker-s-own-loop.md`
   summary: The process-wide check limiter's `close()` is permanent, so a second `startWorker` in one process runs no checks. Only tests do that.
   evidence: Epic 5 retro, lower findings; `src/modules/monitoring/checks/process-check-limiter.ts`, `src/worker.ts` (shutdown).
-  target: Epic 8 (default).
+  target: Accepted for version 1 (owner, 2026-12-31): Only tests start two. The program starts one per process.
 - source_spec: `spec-5-11-refresh-daily-uptime-rollups.md`
   summary: An organization deleted mid-pass fails its rollup step with `23503`, logged at `error` level; it was seen 11 times during one integration run. Decide whether a vanished organization's foreign-key failure should be a skip rather than an error.
   evidence: Epic 5 retro, lower findings and behavior verification; spec-5-11 B8/E2 predicted it.
-  target: Epic 8 (default).
+  target: Story 8.14 (planned 2026-12-31).
 - source_spec: `spec-5-9-run-checks-on-the-worker-s-own-loop.md`
   summary: VG-2. "Drains event handlers" on SIGTERM is never shown with a handler pending; the lifecycle test checks only that the close steps log no failure. Add a case with a slow event handler in flight when the signal arrives.
   evidence: Epic 5 retro VG-2; `worker-lifecycle.integration.test.ts:293`. The api half is the Story 9.9 entry above.
-  target: Epic 8 (default).
+  target: Story 8.12 (planned 2026-12-31).
 - source_spec: `spec-5-16-reconcile-missed-drafts-each-pass.md`
   summary: VG-3. "The monitor is still checked" after a dismissed draft is shown by calling `recordCheckOutcome` directly, not through the monitor loop.
   evidence: Epic 5 retro VG-3; `draft-reconciliation.integration.test.ts:328`.
-  target: Epic 8 (default).
+  target: Story 8.13 (planned 2026-12-31).
 - source_spec: `spec-5-11-refresh-daily-uptime-rollups.md`
   summary: VG-4. "Rollups survive the raw partitions being dropped" is never combined with an actual partition drop; the test checks the rollup rows alone.
   evidence: Epic 5 retro VG-4; `uptime-rollups.integration.test.ts:490`.
-  target: Epic 8 (default).
+  target: Story 8.14 (planned 2026-12-31).
 - source_spec: `spec-5-6-record-a-check-result-and-count-consecutive-failures.md`
   summary: VG-5. A monitor disabled while a check is in flight is tested for a failure only, not for a success.
   evidence: Epic 5 retro VG-5; `record-check-result.integration.test.ts:418`.
-  target: Epic 8 (default).
+  target: Story 8.13 (planned 2026-12-31).
 
 ## From Story 4.1 (2026-10-18)
 
 - source_spec: `spec-4-1-every-answer-under-status-carries-the-public-headers.md`
   summary: Paths that differ from `/status` only in letter case, such as `/STATUS/x/`, are not the public page's path. They keep the root 404 and the router's echo of the path.
   evidence: Story 4.1 Boundaries (Never).
-  target: Epic 8 (default).
+  target: Accepted for version 1 (owner, 2026-12-31): Every unknown path gets it, and only the caller reads it. Its line in the log belongs to story 8.12.
 - source_spec: `spec-4-1-every-answer-under-status-carries-the-public-headers.md`
   summary: Triage row #14. AGENTS.md should note the `/status` catch-all route, `frameworkErrors`, and that a not-found handler doubles as the app-wide bad-URL handler (Fastify wires the last-set one into its 404 router's `onBadUrl`, so a throwing one crashes the process).
   evidence: Story 4.1 Review Triage Log #14 and #1.
@@ -221,7 +221,7 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `spec-4-1-every-answer-under-status-carries-the-public-headers.md`
   summary: A cross-origin preflight to a router miss (`OPTIONS /status/x/`) or to a malformed URL (`OPTIONS /status/%E0`) gets a 404 or 400, and a browser fails any non-2xx preflight. So a conditional (`If-None-Match`) fetch of a missing page is opaque to the script even though the answer carries the public headers. A plain fetch is not preflighted and reads the miss.
   evidence: Story 4.1 Review Triage Log #21. The same was true on master. Answering preflights under `/status` with 204 plus the allowed methods and headers would fix it.
-  target: Epic 8 (default). Retargeted 2026-10-20 by story 4.5 (owner): 4.5 added only its own stream's preflight, `OPTIONS /status/:orgSlug/events`, admitting `Last-Event-ID`; preflights to misses under `/status` still get the 404 or 400.
+  target: Accepted for version 1 (owner, 2026-12-31): A plain request reads it, and a missing page itself answers as it should. Earlier note: Epic 8 (default). Retargeted 2026-10-20 by story 4.5 (owner): 4.5 added only its own stream's preflight, `OPTIONS /status/:orgSlug/events`, admitting `Last-Event-ID`; preflights to misses under `/status` still get the 404 or 400.
 
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-3-bridge-domain-events-to-notify.md`
   summary: Re-check ARCHITECTURE 5.3's NOTIFY bridge sketch against DOMAIN's updated channel sketch (payload built by the application and sent as one parameter; the `uptime.rollup_refreshed` aggregate is the organization).
@@ -242,7 +242,7 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-5-open-a-public-status-stream.md`
   summary: The stream caps key on the full socket address, so one actor with many addresses, or an IPv6 /64, can hold every `PUBLIC_STREAM_MAX_TOTAL` place and leave every organization's viewers with a 429.
   evidence: Story 4.5 Review Triage Log #12. Keying on the full address is ARCHITECTURE 5.4.1's decision, shared with the rate limit (F-18). Prefix grouping or a per-organization share would be a new policy, and the owner has not recorded it as an accepted risk.
-  target: Epic 8 (default).
+  target: Story 8.4 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-5-open-a-public-status-stream.md`
   summary: ARCHITECTURE 5.4.1 should record `PUBLIC_STREAM_HEARTBEAT_SECONDS` (default 30), the stream's heartbeat interval, which is not a bound but is part of the stream's contract.
   evidence: Story 4.5 Review Triage Log #2. Story 4.5 added the setting, and the owner allowed only the 7.1 genesis edit. 5.4.1 names three stream bounds and no heartbeat.
@@ -253,15 +253,15 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-6-push-the-public-page-when-it-changes.md`
   summary: The route's backpressure wiring has no test. Nothing covers the `drain` listener calling `member.drained()`, the heartbeat skipped while the socket needs draining, or the heartbeat re-armed on `drain`.
   evidence: Story 4.6 Review Triage Log #6. The unit spec drives only `createPagePush`. Deleting any of those lines keeps every test green. A real socket cannot be stalled deterministically, so a test needs a seam over `reply.raw` or a fake response.
-  target: Epic 8 (default).
+  target: Story 8.9 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-6-push-the-public-page-when-it-changes.md`
   summary: Removing `member?.leave()` from the stream's cleanup fails no test, and a dead member would be held for the life of the process.
   evidence: Story 4.6 Review Triage Log #8. A dead member is unobservable from a test without a member count on the push, which is new surface.
-  target: Epic 8 (default).
+  target: Story 8.9 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-6-push-the-public-page-when-it-changes.md`
   summary: A slug rename or an organization deletion emits no event, so an open stream keeps showing the page until its lifetime ends, while `GET` already answers 404.
   evidence: Story 4.6 Review Triage Log #12. Neither Better Auth hook emits a domain event. The bound is `PUBLIC_STREAM_MAX_LIFETIME_SECONDS` (3,600 by default).
-  target: Epic 8 (default).
+  target: Story 8.9 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-6-push-the-public-page-when-it-changes.md`
   summary: ARCHITECTURE 5.4.1 should record the stream's backpressure rule: the latest page wins, and a stream holds at most one page in its buffer.
   evidence: Story 4.6 Review Triage Log #13. The owner decided the rule on 2026-10-20. It is a runtime bound of the anonymous surface, which ARCHITECTURE owns, and editing `docs/genesis` needs the owner.
@@ -269,18 +269,18 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-6-push-the-public-page-when-it-changes.md`
   summary: A `resync` composes every organization with an open stream at once, and every composition draws on the shared pool.
   evidence: Story 4.6 Review Triage Log #21. This happens only when LISTEN reconnects, bounded by the number of organizations with streams (at most `PUBLIC_STREAM_MAX_TOTAL`). A concurrency cap would be a new policy.
-  target: Epic 8 (default).
+  target: Story 8.9 (planned 2026-12-31).
 
 ## From Story 4.7 (2026-10-21)
 
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-7-subscribe-to-organization-events-over-graphql.md`
   summary: There is no cap on concurrent authenticated WebSocket subscriptions, per user or per IP. Any valid session, and sign-up is open, can hold as many sockets as it likes, each with up to 10 hub subscriptions and a queue of up to `MAX_QUEUED_SIGNALS` signals for each.
   evidence: Story 4.7 spec, Never: "No per-user or per-IP cap on concurrent authenticated sockets." Only an upgrade without a valid session is rationed (ARCHITECTURE 5.4.1, 5.5), a socket with no accepted subscription is closed 10 s after its upgrade, and one socket holds at most `MAX_SUBSCRIPTIONS_PER_SOCKET` (10) live subscriptions; the number of authenticated sockets has no bound. Revisit with the Story 9.2 authenticated-limit entry.
-  target: Epic 8.
+  target: Story 8.8 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-7-subscribe-to-organization-events-over-graphql.md`
   summary: Admin subscription sockets have no keep-alive or ping, so a client that vanishes without a FIN keeps its socket, hub subscription and signal queue until the OS's TCP timeout.
   evidence: Story 4.7 Review Triage Log #13. mercurius `keepAlive` is unset and nothing pings. Choosing an interval is a policy the spec did not settle.
-  target: Epic 8 (default).
+  target: Story 8.8 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-7-subscribe-to-organization-events-over-graphql.md`
   summary: ARCHITECTURE 5.5 says an upgrade without a valid session "is refused". In fact the upgrade is answered 101 and `connection_ack`, and the refusal (`UNAUTHENTICATED`, close 4401) comes at `subscribe`, with a 10 s deadline closing any socket that never has a subscription accepted.
   evidence: Story 4.7 Review Triage Log #14. The owner allowed one 5.5 sentence in this story, so the wording is left for the owner.
@@ -295,7 +295,7 @@ Conventions, set by Epic 9 retro action item 8 (2026-10-09):
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-8-close-a-subscription-when-access-is-lost.md`
   summary: Admin sockets accepted together re-check their access in lockstep, and any transient slow or failed lookup closes all of them with 4500 at once, so they reconnect together. The lookup deadline also shrinks with the interval (`min(interval, 10 s)`), so a 1 s interval gives the database a 1 s budget.
   evidence: Story 4.8 Review Triage Log #9. There is no jitter and no retry before a fail-closed close. Choosing jitter, a fixed lookup budget or a retry is a policy the story's frozen rules do not settle.
-  target: Epic 8 (default).
+  target: Story 8.8 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-4-8-close-a-subscription-when-access-is-lost.md`
   summary: ARCHITECTURE 5.5 says the session, active organization and membership are re-checked. Story 4.8's AC instead keeps the organization a subscription was admitted for when the operator switches their active one, and re-checks membership of that organization.
   evidence: Story 4.8 Review Triage Log #10, `docs/genesis/ARCHITECTURE.md:450`. The AC owns the behaviour, and editing `docs/genesis` needs the owner.
@@ -444,23 +444,23 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `spec-6-1-subscriber-addresses-never-reach-the-logs.md`
   summary: The seed's failure logging is held only by inspection. No suite runs `db/seeds/seed.ts`, so putting `console.error(error)` back, or building its logger without `scrubbedLoggerOptions`, passes every check.
   evidence: Story 6.1 Review Triage Log #1. The scrub itself is unit-tested; the seed's two call sites are not executed by any test. Closing it needs a subprocess test or pulling the reporter out of the script.
-  target: Epic 8, full suite in CI (NFR28): a test that runs the seed's failure path, or a reporter pulled out of the script and unit-tested.
+  target: After version 1 (owner, 2026-12-31): The seed is a demonstration for people. It comes with 2/D-6, in the same file. Earlier note: Epic 8, full suite in CI (NFR28): a test that runs the seed's failure path, or a reporter pulled out of the script and unit-tested.
 - source_spec: `spec-6-1-subscriber-addresses-never-reach-the-logs.md`
   summary: postgres.js prints every server notice with `console.log(parseError(x))` when no `onnotice` is set, and neither client sets one (`src/shared/db/postgres.ts`, `src/server/realtime/listener.ts`). A notice's `message`, `detail`, `where` and `hint` would print unscrubbed.
   evidence: Story 6.1 Review Triage Log #5; `node_modules/postgres/src/connection.js:915-918`. No migration raises a notice today (`grep -i "raise notice" db/migrations` is empty, rechecked 2026-11-10 after Epic 6), so nothing prints now.
-  target: Epic 8, before release: give both clients an `onnotice` that logs through the scrub. Sooner if a migration adds `raise notice`.
+  target: Story 8.12 (planned 2026-12-31). Earlier note: Epic 8, before release: give both clients an `onnotice` that logs through the scrub. Sooner if a migration adds `raise notice`.
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-2-send-email-through-smtp.md`
   summary: Mailpit is `axllent/mailpit:latest` in both Compose and CI's database job, so a new release can change the `/api/v1` shapes that `src/shared/testing/mailpit.ts` reads (`messages: null`, `Headers` as arrays, CRLF in `Text`) and break CI without warning.
   evidence: Story 6.2 Review Triage Log #20. Compose used `latest` before story 6.2; CI's service now follows it.
-  target: Epic 8, CI hardening (audit F-11): pin one Mailpit version in Compose and CI. Sooner if a Mailpit read breaks.
+  target: Story 8.20 (planned 2026-12-31). Earlier note: Epic 8, CI hardening (audit F-11): pin one Mailpit version in Compose and CI. Sooner if a Mailpit read breaks.
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-3-subscribe-to-an-organization-s-status-page.md`
   summary: The subscribe limit keys on the socket address with `trustProxy` off. Behind a reverse proxy, every visitor of every organization shares one bucket of 5 subscribes an hour, so one client can lock the form for everyone. The cap for each organization (#163) does not change that. ARCHITECTURE 5.4.1 records the proxy point (F-18) for the page's 120 a minute; at 5 an hour it decides whether the form works at all.
   evidence: Story 6.3 Review Triage Log #6. `trustProxy` and the key are pre-existing choices of the public surface, not this story's. Corrected by the Epic 6 retrospective (2026-12-24): this entry also said that an IPv6 caller gets a new bucket for each address, but the limiter already groups IPv6 callers by /64 (`@fastify/rate-limit` 11.2.0, `index.js:14`).
-  target: Epic 8, trusted proxy (code half of audit F-18): key the subscribe limit on the proxied client address.
+  target: Story 8.4 (planned 2026-12-31). Earlier note: Epic 8, trusted proxy (code half of audit F-18): key the subscribe limit on the proxied client address.
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-4-confirm-and-unsubscribe-through-the-emailed-links.md`
   summary: `NOTIFICATION_LINK_SECRET` cannot be rotated. Verify accepts one secret only, so an operator whose secret leaks must choose between forged unsubscribes and breaking every link already emailed. A second, previous secret that verify also accepts would allow a rotation window.
   evidence: Story 6.4 Review Triage Log #2. DOMAIN and D17 say changing the secret breaks old links, as decided; rotation is a new rule.
-  target: Epic 8, deployment hardening: the owner decides whether verify also accepts a previous secret during a rotation window (a DOMAIN edit first if so).
+  target: After version 1 (owner, 2026-12-31): DOMAIN says that a change breaks old links. Nothing is lost as long as the secret stays secret. Earlier note: Epic 8, deployment hardening: the owner decides whether verify also accepts a previous secret during a rotation window (a DOMAIN edit first if so).
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-4-confirm-and-unsubscribe-through-the-emailed-links.md`
   summary: Compose gives api and worker `${NOTIFICATION_LINK_SECRET:-dev_only…}` and `${BETTER_AUTH_SECRET:-dev_only…}`, values printed in the repository. A self-hosted deployment that forgets either variable boots with a known key, so anyone could sign unsubscribe links (or sessions). Nothing refuses a known dev value when `NODE_ENV=production`.
   evidence: Story 6.4 Review Triage Log #3. The pattern predates this story (`BETTER_AUTH_SECRET`).
@@ -468,27 +468,27 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-retro-4-example-secrets.md`
   summary: Compose sets `BETTER_AUTH_URL` and `PUBLIC_BASE_URL` to `http://localhost:3000` in `docker-compose.yml` and ignores both in `.env`, and `worker` gets no `BETTER_AUTH_URL` at all. An operator who puts a public address in `.env` still gets `localhost` links in emails, and the refusal of example secrets never sees the public address.
   evidence: Review Triage Log of that spec, #1, #2, #14, #15, #22 and #23. The two fixed values predate it. The README and `.env.example` say so now.
-  target: Epic 8, together with action item 7 of the Epic 6 retrospective, which passes the mail settings through (DR-12): pass both addresses to `api` and `worker` too, with `localhost` as the default.
+  target: Story 8.3 (planned 2026-12-31). Earlier note: Epic 8, together with action item 7 of the Epic 6 retrospective, which passes the mail settings through (DR-12): pass both addresses to `api` and `worker` too, with `localhost` as the default.
 - source_spec: `docs/bmad/implementation-artifacts/spec-6-7-send-owed-emails-with-retries.md`
   summary: Dispatch sends one email at a time across every organization, each over a new SMTP connection, so a pass sends about one interval's worth and a large subscriber list takes hours. This is not stated as a limit anywhere.
   evidence: Story 6.7 Review Triage Log #17 (blind hunter). Frozen Boundaries: one row per claim, no batch leases.
-  target: Epic 8, load evidence (audit F-11): measure send throughput and state the limit. A connection pool or bounded concurrency would be its own story, before a deployment with a large subscriber list.
+  target: Story 8.11 (planned 2026-12-31). Earlier note: Epic 8, load evidence (audit F-11): measure send throughput and state the limit. A connection pool or bounded concurrency would be its own story, before a deployment with a large subscriber list.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-4-notification-pass-pins.md`
   summary: Many of `src/config/env.ts`'s variable-to-field mappings are pinned by no test. A swap between two values of the same type passes every suite, as the retention pair did until Epic 6 close-out PR 4. Since #168 the email, notification and subscribe settings are pinned (`src/config/notification-env-mapping.integration.test.ts` has the list). The rest is still open.
   evidence: Story 6.9 Review Triage Log #27 named the general gap, close-out PR 4 pinned only the two retention settings, and #168 every email, notification and subscribe one (Epic 6 retrospective, VG-1). A general check would load the config with a distinct value for every variable and compare each field. `env.ts` validates at import, so that needs a pure mapping function or a spawned process; the test of #168 spawns one.
-  target: Epic 8, full suite in CI (NFR28): one mapping check over every `env.ts` field.
+  target: Story 8.3 (planned 2026-12-31). Earlier note: Epic 8, full suite in CI (NFR28): one mapping check over every `env.ts` field.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
   summary: The API docs at `/api-docs` still call the project "fastify-boilerplate", in the title and the description. Under Compose they also show the wrong version, `0.0.0` instead of the `0.1.0` in `package.json`.
   evidence: Found while checking the README's claims on branch `docs/readme-what-runs-today` (2026-12-23). `src/server/plugins/swagger.ts:11-13`. The version comes from `npm_package_version` (line 14), which only a package manager sets, and Compose starts the api with `node` (Epic 6 retrospective).
-  target: Epic 8, before release: name WatchDog in both, show the real version under Compose too, and drop the commented-out boilerplate block below them.
+  target: Story 8.18 (planned 2026-12-31). Earlier note: Epic 8, before release: name WatchDog in both, show the real version under Compose too, and drop the commented-out boilerplate block below them.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-5-public-revalidation.md`
   summary: Behind Apache with `mod_deflate`, a poller of the public page or the feed never gets a 304. Apache turns the tag `"x"` into `"x-gzip"`, which is a different tag, so the whole body is sent each time. Nothing tells an operator.
   evidence: Close-out PR 5's review, #7 and #13. Apache documents that its default, `DeflateAlterETag AddSuffix` (2.4.58 and later), prevents 304 answers for compressed content, and that `NoChange` keeps the tag. The PR leaves this out on purpose (spec, Never), and `"X-gzip"` is pinned as no match in `src/shared/api/public-surface.spec.ts`.
-  target: Epic 8, trusted proxy (audit F-18): where the supported proxy setup is written down, say that Apache needs `DeflateAlterETag NoChange`.
+  target: Story 8.4 (planned 2026-12-31). Earlier note: Epic 8, trusted proxy (audit F-18): where the supported proxy setup is written down, say that Apache needs `DeflateAlterETag NoChange`.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-6-closeout-6-graphql-malformed-requests.md`
   summary: Anyone can still write `error` lines through the live-update socket, without signing in. A `subscribe` that GraphQL itself refuses, such as one for a field that does not exist, writes one line each time, and a socket may send as many as it likes in its first 10 seconds. A signed-in connection has no 10-second limit once a subscription is accepted, so it may send them for as long as it stays open. The JSON text `null` writes one with a stack, and the socket closes.
   evidence: Close-out PR 6's third review, #46 and #47. Reproduced on the real app without a session: 20 such subscribes wrote 20 lines at level 50. mercurius writes both itself, in `handleConnection` and `_executeSubscription` of `lib/subscription-connection.js`. Older than that PR (story 4.7), whose plan left the socket's answers alone. Since `spec-epic-7-graphql-long-error-answers.md` such a line holds the number of mistakes and none of the caller's text; before, one message of 15 KB wrote up to 750 KB. What stays is the level, the number of lines, and the work: one such message takes the process up to 18 ms. A directive without its argument passes, because mercurius validates no `subscribe`: a signed-in subscriber then gets "Internal Server Error" for each event, and each writes one line at `error` with a stack. The first accepted subscription stops the 10-second limit (`clearSubscriptionDeadline` in `src/server/realtime/organization-events.resolver.ts`; Epic 6 retrospective).
-  target: Epic 8, with the other socket entries, from stories 4.7 and 4.8: refuse both before mercurius reads them, logged once at `info`, and decide whether a refused `subscribe` closes the socket, which would also bound how many there can be.
+  target: Story 8.5 (planned 2026-12-31). Earlier note: Epic 8, with the other socket entries, from stories 4.7 and 4.8: refuse both before mercurius reads them, logged once at `info`, and decide whether a refused `subscribe` closes the socket, which would also bound how many there can be.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-1-reach-the-ai-provider-through-our-own-port.md`
   summary: On a server without an AI endpoint and key, the 503 "AI assistance is not available" would be logged at `error` with its stack, because `logFailure` does so for every 5xx. That server is set up as intended, so any member who asks for AI help would fill its log with errors.
   evidence: Review Triage Log #4 of that spec. `src/server/error-logging.ts` logs by status. Nothing calls the provider before story 7.3, whose gate refuses such a call first.
@@ -496,7 +496,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-1-reach-the-ai-provider-through-our-own-port.md`
   summary: When a mail server's certificate cannot be checked, the log says only `ESOCKET` and not why.
   evidence: Review Triage Log #3 of that spec. `ERROR_CODE` in `src/modules/notification/infrastructure/smtp-email-sender.ts:43`, from story 6.2. The AI adapter copied the pattern and now allows 64. Tried on 2026-12-31 against servers with an unknown, an expired and a wrong certificate, by STARTTLS and by TLS from the start: a longer limit changes nothing, because nodemailer 10.0.16 overwrites Node's code with its own `ESOCKET` (`_formatError` in its `smtp-connection`) before the sender sees the error. The log says `ESOCKET` each time, also for a code of 31 characters. Only the error's `message` still says why, and the sender does not read it, because a message can quote the recipient.
-  target: Epic 8 (owner, 2026-12-31). A repair would compare the message with the fixed texts that Node has for certificates and never pass it on, and its test would use a real TLS server (`startSmtpStub` takes `starttls`, `createTestCa` makes a certificate that nobody trusts).
+  target: Story 8.10 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31). A repair would compare the message with the fixed texts that Node has for certificates and never pass it on, and its test would use a real TLS server (`startSmtpStub` takes `starttls`, `createTestCa` makes a certificate that nobody trusts).
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-4-draft-an-incident-update.md`
   summary: The table `ai_drafts` accepts any day as `week_start`, although DOMAIN calls it "the Monday a digest's week begins".
   evidence: Review Triage Log #5 of that spec. The two `CHECK`s name the kinds and tie each to its keys, and no more. Nothing writes a digest before story 7.12.
@@ -504,7 +504,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-retro-1-hidden-service-names.md`
   summary: AI.md 3.1 promises the warning for every message that names a hidden service, and a program cannot find each form of a name.
   evidence: Tried on 2026-12-31, after the repair of DR-1. No warning comes where the stem changes in another way than at its last letter (`Laskutus`, `Laskutuksessa`), where the name ends a longer word (`Kundenabrechnung`), where a plural name is written in the singular (`Payments`, `payment`), where two words are written as one (`Status Page`, `StatusPage`), or where the name is translated. A test in `draft-incident-update.answer.spec.ts` lists them. A person still reads each draft before it is posted.
-  target: The owner approves the words, then they go into AI.md 3.1 with the next change of `docs/genesis/`. Suggested, behind "with the service's name.": "WatchDog finds the name also with an ending or a prefix, but not where it is translated, where its stem changes, or at the end of a longer word. So the person who approves the message looks for it as well."
+  target: RESOLVED by the plan of Epic 8 (2026-12-31): the owner approved the words, and AI.md 3.1 has them.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-5-suggest-the-impact-and-the-affected-services.md`
   summary: Nothing tells a person that `PATCH /api/v1/incidents/:id` and `updateIncident` replace the whole list of affected services. Someone who follows a suggested service by sending only that one removes all the others.
   evidence: Review Triage Log #5 of that spec. `replaceAffectedServices` in `src/modules/incident/database/incident.repository.ts` deletes what the list leaves out, and neither the route's description nor the SDL says so. Pre-existing; the suggestions of story 7.5 make the mistake more likely.
@@ -520,7 +520,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-8-save-and-read-a-postmortem.md`
   summary: No operation shows an older version of a postmortem, and a save is not checked against the version it began with. When two members edit at once, the later save hides the other's changes, which stay stored.
   evidence: DOMAIN (Postmortem) decided the versions, and the owner confirmed it for this case on 2026-12-29. An operation that lists the versions would show them. Since story 7.9 the `acceptedAs` of an AI draft can name an older version, whose text nobody can open.
-  target: Epic 8 (owner, 2026-12-29).
+  target: Story 8.16 (planned 2026-12-31).
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-8-save-and-read-a-postmortem.md`
   summary: GraphQL repeats the whole input in each of up to 50 errors about it, so 1 MB sent without a sign-in gets 52 MB back in 0.7 s. It concerns every operation that takes an input, and is older than story 7.8.
   evidence: Tried on `createIncident` on 2026-12-29, with one text of 1 MB and 49 unknown fields or more. The errors reach `src/server/graphql-error-formatter.ts` as one error, whose `originalError.errors` holds the list. With each of those messages cut to 500 characters the answer was 0.03 MB, in 0.2 s.
@@ -532,19 +532,19 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-graphql-long-error-answers.md`
   summary: A `subscription` sent to `/graphql` over HTTP, where only queries and mutations belong, is answered with 500 "Internal Server Error" and logged at `error` with a stack, as if the server had failed. It is the caller's mistake.
   evidence: Reproduced on 2026-12-29 with `organizationEvents`, with a session and without. GraphQL runs it like a query and finds null where the field allows none. Nothing of the caller's reaches the answer or the log, and without a session the rate limit bounds the lines. Older than that spec, which leaves alone what the formatter masks.
-  target: Epic 8 (owner, 2026-12-31), with the entry on the `error` lines of the live-update socket: refuse it before it runs, with a message, logged once at `info`.
+  target: Story 8.5 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), with the entry on the `error` lines of the live-update socket: refuse it before it runs, with a message, logged once at `info`.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-graphql-long-error-answers.md`
   summary: Nothing limits the size of an answer to a right GraphQL query, and a caller who does not read the answer is never cut off, so what the server built stays in its memory until the caller leaves.
   evidence: Measured on 2026-12-29 with that spec's limits in place: a query of 4 KB gets up to 7 MB back without a session, and a signed-in member with the longest postmortem 58 MB. A hundred callers who never read the 7 MB took the api from 383 MB to 1.9 GB of memory. Within the limits on tokens and fields (2026-12-23) such a query is right, so older than that spec, which bounds only what repeats the caller's own text.
-  target: Epic 8 (owner, 2026-12-31), before release: decide between a limit on an answer's size and cutting off a caller who does not read, for REST too.
+  target: Story 8.6 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), before release: decide between a limit on an answer's size and cutting off a caller who does not read, for REST too.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-graphql-long-error-answers.md`
   summary: The api takes any `request-id` header as the request's id, as long as Node lets headers be (16 KB). It writes the id into every log line of the request, and twice into the line of a refusal, and sends it back in the refusal.
   evidence: That spec's third check. Measured on 2026-12-29 without a session: a request with an id of 15,000 characters wrote 60 KB of log in three lines. A GraphQL operation does not multiply it further, because no field at the top of a query or a mutation may be null, so a refusal of ours is answered once. `genReqId` in `src/server/build-app.ts`, older than that spec.
-  target: Epic 8 (owner, 2026-12-31), trusted proxy (audit F-18), which decides whose `request-id` counts: take only a short one, and make a new id otherwise.
+  target: Story 8.4 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), trusted proxy (audit F-18), which decides whose `request-id` counts: take only a short one, and make a new id otherwise.
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-graphql-long-error-answers.md`
   summary: On the live-update socket, a `subscribe` whose `operationName` names no operation of its query is answered with an internal JavaScript message, "Cannot read properties of null (reading 'operation')", and a query that is not a text with "documentAST.definitions is not iterable". A client should only read messages that are meant for it.
   evidence: That spec's third reviewer. Reproduced on 2026-12-29 without a session. mercurius looks for the operation in `handleGQLStart` of `lib/subscription-connection.js` and hands on whatever is thrown. Nothing of the caller's or of the server's data is in it, and nothing is logged. Older than that spec, which leaves the socket's answers alone.
-  target: Epic 8 (owner, 2026-12-31), with the entry on the `error` lines of the live-update socket, which refuses a wrong `subscribe` before mercurius reads it.
+  target: Story 8.5 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), with the entry on the `error` lines of the live-update socket, which refuses a wrong `subscribe` before mercurius reads it.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-9-read-ai-drafts-again.md`
   summary: The reads of AI drafts leave a weekly digest out: it is not in the list and answers 404 by id.
   evidence: Story 7.9 knows the kinds `incident_update` and `postmortem`. For a digest the reads need its kind in `AI_DRAFT_KINDS`, its content as a field of its own in one draft, and new words for `incidentId` and `requestedByUserId`, which a digest may leave null.
@@ -552,7 +552,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-9-read-ai-drafts-again.md`
   summary: The list of AI drafts ends at the 100 newest and has no second page. An older draft is found through its incident, unless that has more than 100 newer ones of the same kind.
   evidence: The epic asks for exactly this limit, and the owner approved it on 2026-12-30. With the default limits an organization gets at most 40 drafts a day.
-  target: Epic 8 (owner, 2026-12-31), with the pagination policy (audit F-14).
+  target: Story 8.17 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), with the pagination policy (audit F-14).
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-9-read-ai-drafts-again.md`
   summary: Only the list of AI drafts has a test that notices when a route puts what the caller sent after the session's organization, as in `{ orgId: context.orgId, ...req.query }`. REST keeps an unknown query parameter, so `?orgId=` would then read another organization. Every route and resolver has the right order today.
   evidence: Tried on 2026-12-30 with that list. In the other order it answered with another organization's draft, and no test failed until one was added. `src/shared/api/contract/authenticated-surface.spec.ts` already reads every operation with the TypeScript parser, and could hold each to the order.
@@ -572,7 +572,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-10-ask-about-uptime.md`
   summary: The uptime query of the public page is slow while Postgres has old statistics about an organization that has just grown. Each service is then compared with all its organization's days.
   evidence: Tried on 2026-12-30 with 500 public services and 90 days each. `listPublicUptime` took 2.2 seconds with statistics from before their rows came, and 0.3 seconds once the tables were analyzed. The search of story 7.10 had the same weakness, up to 9 seconds, until each service looked up its own days with `cross join lateral`.
-  target: Epic 8 (owner, 2026-12-31), which measures the load anyway.
+  target: Story 8.19 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), which measures the load anyway.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-11-ask-about-incidents-and-maintenance.md`
   summary: The gate leaves a secret in a prompt when a tab stands between its label and the secret, as in `password:<tab>hunter`. It goes to the AI.
   evidence: Two of the story's reviewers. Reproduced on 2026-12-30, and older than that story. A prompt holds its data as JSON, where a tab is written as `\t`, while the rules in `src/modules/ai/domain/clean-prompt-text.ts` allow only a space or a real tab there. `password: hunter` is taken out. `password:<tab>hunter`, `token =<tab>Abc123def`, `cookie:<tab>sid=abc123` and `Bearer<tab>abc123DEF` are not. An email address, and a value that looks like a key by itself, are still taken out. This holds for every AI feature.
@@ -584,7 +584,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
   summary: Compose passes 26 of the 52 settings that `.env.example` explains to nobody, among them `MONITOR_ALLOWED_CIDRS`, `MONITOR_CHECK_CONCURRENCY` and four that say how long data is kept: `CHECK_RESULTS_RETENTION_DAYS`, `ROLLUP_RETENTION_DAYS`, `NOTIFICATION_RETENTION_DAYS` and `SUBSCRIBER_PENDING_GRACE_DAYS`.
   evidence: `docker-compose.yml`, seen on 2026-12-30 and counted on 2026-12-31 (22 of the 26 are commented out in `.env.example`), and `.dockerignore` keeps `.env` out of the image. So under Compose every server uses the defaults, whatever its `.env` says. With a longer value there, such as `CHECK_RESULTS_RETENTION_DAYS=90`, the worker deletes data that its owner meant to keep.
-  target: Epic 8 (owner, 2026-12-31), together with the addresses and the mail settings. Whoever passes the four that say how long data is kept has to warn that a shorter value deletes older days on the worker's first pass.
+  target: Story 8.3 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), together with the addresses and the mail settings. Whoever passes the four that say how long data is kept has to warn that a shorter value deletes older days on the worker's first pass.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
   summary: The gate leaves a secret in a prompt when a blank other than a space or a tab stands between its label and the secret, such as the no-break space of a web page, or when a tab stands inside a label of two words, as in `api<tab>key: abc123DEF`.
   evidence: Two of the story's reviewers. Reproduced on 2026-12-30 with U+00A0, U+202F and U+2003 after `password:` and with U+00A0 after `Bearer`, and older than that story. `BLANK` in `src/modules/ai/domain/clean-prompt-text.ts` is a space or a tab, and a label of two words takes only a space, `_` or `-` between them. This holds for every AI feature. A value that looks like a key by itself is still taken out.
@@ -592,7 +592,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-12-draft-a-weekly-digest-on-request.md`
   summary: On a computer with many cores, `pnpm run test:integration` comes near the 100 connections of Postgres, so a few more suites can make it fail. And a suite whose `after` fails never ends, because it does not reach the lines that close its connections. Then the whole run waits for ever.
   evidence: Seen twice on 2026-12-30 with 22 cores, where `node --test` runs 21 files side by side. They held or asked for 99 connections at once, five or six suites failed with `remaining connection slots are reserved`, and `incident-detail-read.integration.test.ts` never ended. An error put into its `after` does the same, one in its `before` alone does not. Story 7.12 made three suites read in turn. The run passes since then, but still came to 97. With 14 files side by side it came to 45 and took no longer. CI has few cores, and it never failed there.
-  target: Epic 8 (owner, 2026-12-31), and no job of its own: a suite gets a `finally` when it is changed anyway, as those of `worker-lifecycle` did on 2026-12-31. 61 of the 88 suites did something in `after` before they closed the app, without one. Tried on 2026-12-30: `--test-force-exit` ends such a run, but it then reports no failure and exits with 0, so CI would be green. `--test-timeout` does not end it. The new suite of story 7.13 reads its tables in turn and closes its app in a `finally`.
+  target: Story 8.20 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), and no job of its own: a suite gets a `finally` when it is changed anyway, as those of `worker-lifecycle` did on 2026-12-31. 61 of the 88 suites did something in `after` before they closed the app, without one. Tried on 2026-12-30: `--test-force-exit` ends such a run, but it then reports no failure and exits with 0, so CI would be green. `--test-timeout` does not end it. The new suite of story 7.13 reads its tables in turn and closes its app in a `finally`.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-13-write-the-weekly-digest-on-mondays.md`
   summary: The gate leaves a secret in a prompt when it stands on the line below its label, as in `Password:` with `hunter2` on the next line.
   evidence: Reproduced on 2026-12-30, and older than story 7.13. No rule for a label and its value in `src/modules/ai/domain/clean-prompt-text.ts` reads over a line break. This holds for every AI feature. A value that looks like a key by itself is still taken out. A rule that simply reads on lets through what is taken out today: it takes the next label for the value, as in `secrets:` with `token: abc123DEF` below it. It also takes a list mark for it, as in `- hunter2`.
@@ -608,7 +608,7 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-closeout-4-marks-on-one-line.md`
   summary: The gate leaves a secret in a prompt when no `:` or `=` stands behind its label, or when the label is not in English, and it takes out only one value for each label.
   evidence: Reproduced on 2026-12-31, and older than this change. `| Password | hunter2 |`, a table with its labels in the first row, `Password - hunter2`, `Password (prod): hunter2`, `Password：hunter2` with a full-width colon, `Passwort: hunter2`, `<password>hunter2</password>` and `Password:&nbsp;hunter2` stay whole. So does a value in square or curly brackets, as in `Password: [hunter2]`. Of several words, and of a list below a label, only the first word goes: `Password: correct horse` keeps `horse`. In `Passwords: admin: hunter2` only `admin:` goes, and below a label `admin: hunter2` stays whole. `Password: <b> hunter2`, `Password:<br> hunter2`, `<td>Password:</td> <td>"hunter2"</td>`, `***Password:*** hunter2`, `Bearer access_token: k-1` and, below a label, `` `"hunter2"` `` lose what stands before the secret and keep the secret. This holds for every AI feature. A value that looks like a key by itself is still taken out.
-  target: Epic 8 (owner, 2026-12-31), action item 2 of the Epic 7 retrospective, together with the entry of that retrospective below. Without a separator a label is often an ordinary word ("The password reset emails were late"), so a rule for it would take out plain speech.
+  target: Story 8.15 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), action item 2 of the Epic 7 retrospective, together with the entry of that retrospective below. Without a separator a label is often an ordinary word ("The password reset emails were late"), so a rule for it would take out plain speech.
 - source_spec: `docs/bmad/implementation-artifacts/spec-7-14-delete-old-drafts-and-counts.md`
   summary: `src/worker-lifecycle.integration.test.ts` is the slowest test file, and a full run of the integration tests waits for it at its end.
   evidence: Alone it took 134 seconds on 2026-12-30. In a full run on 2026-12-31, with other work on the computer, it took 278 of 288 seconds. Two nested blocks take 28 of the 134 seconds ("Story 7.13: the AI loop of a spawned worker") and 18 ("Story 6.7: shutdown and the dispatch budget in a spawned worker"). In files of their own they could run beside the rest, which would leave 88 seconds, a third less. Nobody has tried it.
@@ -616,12 +616,12 @@ Moved here by the owner's decision when Epic 6 closed out. Each entry's `source_
 - source_spec: `docs/bmad/implementation-artifacts/spec-epic-7-closeout-1-small-repairs.md`
   summary: The public page and the Atom feed get slow for an incident with thousands of timeline entries, because they ask `publicTimelineEntry` of every entry, as the draft of an incident update did.
   evidence: Review Triage Log #7 of that spec. Measured on 2026-12-31 for one organization. The page (`listActiveIncidents` in `src/modules/status-page/database/public-status.repository.ts`): 3 to 4.5 s for an open incident with 5,000 entries at `draft` and 5,000 after them, 0.8 s with only the latter while Postgres has no statistics or old ones, and 0.03 s once it has counted. The feed (`latestChanges` in `src/modules/notification/database/public-history.repository.ts`): 1.8 s for a dismissed draft with 5,000 entries after it, once counted. It needs thousands of entries in one incident, and only members write them, one at a time.
-  target: Epic 8 (owner, 2026-12-31), which measures the load. Two ways, neither tried: a limit on the entries of one incident, which the page sends all of, or a query that looks for the first active entry once.
+  target: Story 8.19 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), which measures the load. Two ways, neither tried: a limit on the entries of one incident, which the page sends all of, or a query that looks for the first active entry once.
 - source_spec: `docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md`
   summary: The gate leaves a part of a secret in a prompt when the secret holds `,` `;` `&` or `[`, and it leaves the whole login of a URL whose password holds `/`, `#` or `?` as they are.
   evidence: DR-2. Reproduced on 2026-12-31, and older than the Epic 7 close-out. `Password: Summer&Winter24` becomes `Password: [secret removed]&Winter24`, also in quotes, because `SECRET_VALUE` in `src/modules/ai/domain/clean-prompt-text.ts` ends at these characters. `postgres://app:Zx9/q7Lm@db:5432/x` stays whole, because the rule for a login ends at them. With `%2F` in place of the `/` the login goes. This holds for every AI feature.
-  target: Epic 8 (owner, 2026-12-31), action item 2 of that retrospective, in one job with every other gap of the filter. One table of all forms comes first, with what must come out of each, and runs against the filter of today. Then a small parser for label, separator and value could replace 12 of its 17 rules. Its answers are compared with those of today's filter, so that nothing that goes today stays.
+  target: Story 8.15 (planned 2026-12-31). Earlier note: Epic 8 (owner, 2026-12-31), action item 2 of that retrospective, in one job with every other gap of the filter. One table of all forms comes first, with what must come out of each, and runs against the filter of today. Then a small parser for label, separator and value could replace 12 of its 17 rules. Its answers are compared with those of today's filter, so that nothing that goes today stays.
 - source_spec: `docs/bmad/implementation-artifacts/epic-7-retro-2026-12-31.md`
   summary: A draft is lost, and the answer says that the incident or the organization does not exist, when the account of the person who asked is deleted while the AI writes.
   evidence: DR-3. Reproduced on 2026-12-31 with a row of `"user"` deleted during the call. The answer was 404, "Incident ... not found", the call was counted and no draft was stored, although the incident was there. `src/modules/ai/application/ai-draft-store.service.ts` takes every refused foreign key for a deleted incident or organization, and `requested_by_user_id` has one too. Story 7.12's review saw the same for a digest.
-  target: The change that lets a person delete an account. Until then no part of WatchDog deletes one. The draft should be stored without a person, as `on delete set null` leaves the older ones.
+  target: After version 1 (owner, 2026-12-31): No part of WatchDog deletes an account yet. The change that adds it takes this along. Earlier note: The change that lets a person delete an account. Until then no part of WatchDog deletes one. The draft should be stored without a person, as `on delete set null` leaves the older ones.
