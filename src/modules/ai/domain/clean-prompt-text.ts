@@ -5,11 +5,13 @@
  *
  * A prompt holds its data as JSON, so no rule takes a quote, a backslash or a
  * bracket of the JSON, and in JSON text the letter of an escape such as `\n`
- * is no part of the word after it. The one escape a rule reads over is `\t`,
- * because a tab stands where a space can. The rules are repeated until nothing
- * changes, five times at most, because two secrets with no space between them
- * can need a second pass. Each quantifier is bounded or matches a character class in one step,
- * so the time grows only with the length of the text.
+ * is no part of the word after it. The escapes a rule reads over are `\t`,
+ * because a tab stands where a space can, and those of a line break, because a
+ * secret can stand on the line below its label. The rules are repeated until
+ * nothing changes, five times at most, because two secrets with no space
+ * between them can need a second pass. No two quantifiers side by side can
+ * share out the same characters in more than a few ways, so the time grows only
+ * with the length of the text.
  */
 
 const EMAIL = '[email removed]';
@@ -19,14 +21,21 @@ const SECRET = '[secret removed]';
 /** The escape that follows a backslash in JSON text: `\n`, or `\u0041`. */
 const JSON_ESCAPE = String.raw`(?:[bfnrt]|u[0-9a-f]{4})`;
 
-/** A blank that `\s` does not count. */
-const ZERO_WIDTH_SPACE = String.raw`\u200B`;
+/**
+ * Characters without a width that `\s` does not count: the zero-width space,
+ * non-joiner and joiner, and the word joiner. Beside a label they are blanks.
+ * In a word of some scripts and in an emoji they mean something, and stay.
+ */
+const NO_WIDTH = String.raw`\u200B-\u200D\u2060`;
 
 /**
- * A blank within a line: what `\s` counts but the line breaks, the zero-width
- * space, and a tab as JSON text writes it, `\t`.
+ * A blank within a line: what `\s` counts but the line breaks, a character
+ * without a width, and a tab as JSON text writes it, `\t`.
  */
-const BLANK = String.raw`(?:[^\S\n\v\f\r\u2028\u2029]|${ZERO_WIDTH_SPACE}|\\t)`;
+const BLANK = String.raw`(?:[^\S\n\v\f\r\u2028\u2029]|[${NO_WIDTH}]|\\t)`;
+
+/** What ends a line, also as JSON text writes it. */
+const LINE_BREAK = String.raw`(?:[\n\v\f\r\u2028\u2029]|\\(?:[nrf]|u000b))`;
 
 /** The first or last line of a private key block. */
 const keyLine = (edge: 'BEGIN' | 'END') =>
@@ -58,21 +67,101 @@ type Rule = {
 const isOrdinary = (word: string | undefined) =>
   word !== undefined && /^(?:[A-Za-z]?[a-z]*|\d{1,4})[.!?)]*$/.test(word);
 
+/** What the first word below a label looks like where the line is plain speech. */
+const SPEECH: readonly RegExp[] = [
+  // A word with a capital only at its start, maybe with a second part in small
+  // letters ("Re-sent"), a word in capitals, or a number as above, each with a
+  // little punctuation around it. Whatever is not ASCII counts as a letter, so
+  // that a word of any script stays.
+  /^[(*_\-\u0080-\uffff]{0,3}(?:[A-Za-z]?[a-z\u0080-\uffff]*(?:-[a-z\u0080-\uffff]+)?|[A-Z]+s?|\d{1,4})[.!?):*_%]{0,3}$/,
+  // A time, also with the time it lasted until, or a date.
+  /^[(*_]{0,3}(?:\d{1,2}(?::\d\d){1,2}(?:[-–]\d{1,2}(?::\d\d){1,2})?|\d{4}([-/])\d\d\1\d\d(?:T[\d:.+-]{4,20})?|\d{1,2}([./])\d{1,2}\2\d{2,4})(?:Z|[ap]m)?[.):*_]{0,3}$/,
+  // A script without blanks between its words, where a sentence is one "word".
+  /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmr}\p{sc=Mymr}]/u,
+];
+
+const isSpeech = (word: string | undefined) =>
+  word !== undefined && SPEECH.some((pattern) => pattern.test(word));
+
 /** The rule's replacement, unless the last group matched an ordinary value. */
 const unlessOrdinary =
-  (replace: Replace): Replace =>
+  (replace: Replace, ordinary = isOrdinary): Replace =>
   (match) =>
-    isOrdinary(match[match.length - 1]) ? match[0] : replace(match);
+    ordinary(match[match.length - 1]) ? match[0] : replace(match);
 
 /**
  * A secret's characters. It neither ends with a `}` of the JSON, nor starts
  * with a brace, or with the `:` that follows a key ending like a label. It
- * does not end with a zero-width space, and starts with one only after a quote.
+ * does not end with a character without a width, and starts with one only after
+ * a quote.
  */
-const SECRET_VALUE = String.raw`(?![{}]|(?<=["']):|(?<!["'])${ZERO_WIDTH_SPACE})[^\s"'\\,;&[\]]*[^\s"'\\,;&[\]}${ZERO_WIDTH_SPACE}]`;
+const SECRET_VALUE = String.raw`(?![{}]|(?<=["']):|(?<!["'])[${NO_WIDTH}])[^\s"'\\,;&[\]]*[^\s"'\\,;&[\]}${NO_WIDTH}]`;
+
+/**
+ * Formatting that ends a label's line after its separator, and is no value:
+ * `**Password:**`, a code block, a text on the lines below in YAML (`|`), `<br>`.
+ */
+const LINE_END = String.raw`(?:[*_\x60]{1,2}|\x60{3}[a-z]{0,20}|[|>][+\-\d]{0,2}|<br ?/?>)${BLANK}*${LINE_BREAK}`;
+
+/**
+ * What stands before a text on its line: a run of signs such as `-`, `=>` or an
+ * emoji, but no letter, digit, quote, backslash, bracket or `, ; & :`, a number
+ * or a box of a list, or the line that opens a block of code.
+ */
+const MARK = String.raw`(?:[^\p{L}\p{N}\s"'\\,;&:{}[\]${NO_WIDTH}]+|\x60{3}[a-z]{1,20}|\d{1,3}[.)]|\[[ x]\])(?=${BLANK}|${LINE_BREAK})`;
+
+/**
+ * A name that is a label itself: `token:`, `api_key =`, `"api_key":`, `KEY="x"`.
+ * It has no digit, as a secret may end in a `:` too, and the `=` at the end of
+ * base64 is no separator.
+ */
+const LABEL = String.raw`(?:\\?["'])?[A-Za-z_.\-]{1,64}(?::(?![^\s"'\\,;&[\]])|=(?:${BLANK}*\[|\\?["'](?:\[|[^\s"'\\,;&\]}:]))|(?:\\?["']${BLANK}*|${BLANK}+)[:=])`;
+
+/** What stands between a separator and a value on the same line. */
+const SAME_LINE = `${BLANK}*(?!${LINE_END})`;
+
+/**
+ * What stands between a separator that ends its line and the first word below
+ * it, unless that word is a label itself.
+ */
+const NEXT_LINE = `${BLANK}*(?:${LINE_BREAK}|${LINE_END})(?:${BLANK}|${LINE_BREAK}|${MARK})*(?!${MARK}|${LABEL})`;
+
+/**
+ * A separator that ends its line. Where it is a `=`, a line such as `HOST=db` or
+ * `HOST=` below it is the next of a list of settings, and the first one is empty.
+ * The name of a setting is all in capitals or all in small letters, which
+ * base64 rarely is, and one `=` follows it.
+ */
+const SEPARATOR_ABOVE = String.raw`(?::${NEXT_LINE}|=${NEXT_LINE}(?!(?-i:[A-Z][A-Z\d_.\-]{0,63}|[a-z][a-z\d_.\-]{0,63})=(?!=)))`;
 
 /** A value after a label, and what may stand around it: `password: x`, `token="x"`. */
-const VALUE = String.raw`((?:\\?["'])?)(${BLANK}*[:=]${BLANK}*)((?:\\?["'])?)(${SECRET_VALUE})`;
+const valueAfter = (separator: string) =>
+  String.raw`((?:\\?["'])?)(${BLANK}*${separator})((?:\\?["'])?)(${SECRET_VALUE})`;
+
+/** The labels of passwords, and those of other secrets. */
+const PASSWORD_LABEL = 'pass(?:word|wd|phrase|code)s?|pwd';
+const OTHER_LABEL = String.raw`(?:secret|token|credential|signature|(?:api|access|private|secret|account|auth)(?:[_-]|${BLANK}*)key)s?|\bsig`;
+
+/**
+ * The value of an `Authorization` header, and the word before it, which is a
+ * scheme or the first part of the secret.
+ */
+const authorization = (separator: string) =>
+  new RegExp(
+    String.raw`(authorization((?:\\?["'])?)${BLANK}*${separator}((?:\\?["'])?))(?:([A-Za-z][\w-]*)${BLANK}+)?(${SECRET_VALUE})`,
+    'giu',
+  );
+
+/**
+ * The value of a `Cookie` header, whole: every pair names a session. A name
+ * starts with a character without a width only after a quote or before the `=`,
+ * so that not each of many of them is tried, which costs time.
+ */
+const cookie = (separator: string) =>
+  new RegExp(
+    String.raw`(cookie(?:\\?["'])?${BLANK}*${separator}(?:\\?["'])?)(?:(?<=["'])|(?![${NO_WIDTH}](?!=)))[^\s"'\\;=,{}[\]]{1,256}=[^\s"'\\;[\]]+(?:;${BLANK}*[^\s"'\\;=[\]]+(?:=[^\s"'\\;[\]]*)?)*`,
+    'giu',
+  );
 
 /** What JSON may hold with no quotes around it. */
 const BARE_JSON = /^(?:-?\d[\d.eE+-]*|true|false|null)$/;
@@ -85,6 +174,14 @@ const placeholder = (closing: string, opening: string, value: string) => {
   const quote = !opening && BARE_JSON.test(value) ? closing : '';
   return `${quote}${SECRET}${quote}`;
 };
+
+/** The header's name as it was, and the scheme and the value removed. */
+const keepHeader =
+  (ordinary: (word: string | undefined) => boolean): Replace =>
+  ([whole, label, closing, opening, before, value]) => {
+    const plain = ordinary(value) && (!before || ordinary(before));
+    return plain ? whole : `${label}${placeholder(closing, opening, value)}`;
+  };
 
 /** The label, the quotes and the separator as they were, and the value removed. */
 const keepLabel: Replace = ([, label, closing, separator, opening, value]) =>
@@ -128,7 +225,7 @@ const RULES: readonly Rule[] = [
     // was cut off, the long runs go and the words after them stay.
     pattern: new RegExp(
       keyLine('BEGIN') +
-        String.raw`(?:(?:(?!-----)[^"'\\]|\\[nrt])*${keyLine('END')}|(?:(?:\s|${ZERO_WIDTH_SPACE}|\\[nrt])*[A-Za-z0-9+/=]{16,})*)`,
+        String.raw`(?:(?:(?!-----)[^"'\\]|\\[nrt])*${keyLine('END')}|(?:(?:[\s${NO_WIDTH}]|\\[nrt])*[A-Za-z0-9+/=]{16,})*)`,
       'g',
     ),
     replace: () => SECRET,
@@ -148,25 +245,11 @@ const RULES: readonly Rule[] = [
     replace: () => EMAIL,
   },
   {
-    // The value of an `Authorization` header, and the word before it, which
-    // is a scheme or the first part of the secret.
-    pattern: new RegExp(
-      String.raw`(authorization((?:\\?["'])?)${BLANK}*[:=]${BLANK}*((?:\\?["'])?))(?:([A-Za-z][\w-]*)${BLANK}+)?(${SECRET_VALUE})`,
-      'gi',
-    ),
-    replace: ([whole, label, closing, opening, before, value]) => {
-      const plain = isOrdinary(value) && (!before || isOrdinary(before));
-      return plain ? whole : `${label}${placeholder(closing, opening, value)}`;
-    },
+    pattern: authorization(`[:=]${SAME_LINE}`),
+    replace: keepHeader(isOrdinary),
   },
   {
-    // The value of a `Cookie` header goes whole: every pair names a session.
-    // A name starts with a zero-width space only after a quote or before the
-    // `=`, so that not each of many such spaces is tried, which costs time.
-    pattern: new RegExp(
-      String.raw`(cookie(?:\\?["'])?${BLANK}*:${BLANK}*(?:\\?["'])?)(?:(?<=["'])|(?!${ZERO_WIDTH_SPACE}(?!=)))[^\s"'\\;=,{}[\]]{1,256}=[^\s"'\\;[\]]+(?:;${BLANK}*[^\s"'\\;=[\]]+(?:=[^\s"'\\;[\]]*)?)*`,
-      'gi',
-    ),
+    pattern: cookie(`:${SAME_LINE}`),
     replace: (match) => `${match[1]}${SECRET}`,
   },
   {
@@ -181,7 +264,7 @@ const RULES: readonly Rule[] = [
   {
     // Whatever follows a password label goes, ordinary word or not.
     pattern: new RegExp(
-      String.raw`(pass(?:word|wd|phrase|code)s?|pwd)${VALUE}`,
+      `(${PASSWORD_LABEL})${valueAfter(`[:=]${SAME_LINE}`)}`,
       'gi',
     ),
     replace: keepLabel,
@@ -189,7 +272,7 @@ const RULES: readonly Rule[] = [
   {
     // The value after the label of another secret.
     pattern: new RegExp(
-      String.raw`((?:secret|token|credential|signature|(?:api|access|private|secret|account|auth)(?:[_-]|${BLANK}*)key)s?|\bsig)${VALUE}`,
+      `(${OTHER_LABEL})${valueAfter(`[:=]${SAME_LINE}`)}`,
       'gi',
     ),
     replace: unlessOrdinary(keepLabel),
@@ -201,6 +284,26 @@ const RULES: readonly Rule[] = [
       'g',
     ),
     replace: (match) => (looksLikeKey(match[0]) ? SECRET : match[0]),
+  },
+  // The same labels at the end of a line, with the value below. These run last,
+  // because the line below may hold a label that a rule above reads. An ordinary
+  // word there stays, below the label of a password too.
+  {
+    pattern: authorization(
+      `(?:${SEPARATOR_ABOVE}|[:=]${BLANK}*(?:bearer|basic|token)${NEXT_LINE})`,
+    ),
+    replace: keepHeader(isSpeech),
+  },
+  {
+    pattern: cookie(`:${NEXT_LINE}`),
+    replace: (match) => `${match[1]}${SECRET}`,
+  },
+  {
+    pattern: new RegExp(
+      `(${PASSWORD_LABEL}|${OTHER_LABEL})${valueAfter(SEPARATOR_ABOVE)}`,
+      'giu',
+    ),
+    replace: unlessOrdinary(keepLabel, isSpeech),
   },
 ];
 

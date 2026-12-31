@@ -178,6 +178,20 @@ const KEPT: readonly [string, string][] = [
 /** The text in a JSON document, where quotes and backslashes are escaped. */
 const inJson = (text: string) => JSON.stringify({ note: text, count: 1 });
 
+/** Cleans `text` as it is and in a JSON document, and expects `cleaned`. */
+function assertCleaned(text: string, cleaned: string) {
+  assert.equal(cleanPromptText(text), cleaned);
+  assert.equal(cleanPromptText(inJson(text)), inJson(cleaned));
+}
+
+/** Characters without a width: blanks beside a label, and part of some words. */
+const NO_WIDTH: readonly [string, string][] = [
+  ['a zero-width space', '\u200b'],
+  ['a zero-width non-joiner', '\u200c'],
+  ['a zero-width joiner', '\u200d'],
+  ['a word joiner', '\u2060'],
+];
+
 /** The blanks within a line beside the space, which JSON writes as they are
  * but for the tab. */
 const BLANKS: readonly [string, string][] = [
@@ -186,7 +200,7 @@ const BLANKS: readonly [string, string][] = [
   ['a narrow no-break space', '\u202f'],
   ['an em space', '\u2003'],
   ['an ideographic space', '\u3000'],
-  ['a zero-width space', '\u200b'],
+  ...NO_WIDTH,
 ];
 
 /** Each place where a blank may stand: the text, and what it is cleaned to. */
@@ -274,7 +288,7 @@ const ORDINARY: readonly ((b: string) => string)[] = [
   (b) => `Password:${b}\nThe reset emails were late.`,
 ];
 
-/** What ends a line, so that a value on the next one is not read (Known). */
+/** What ends a line. */
 const LINE_BREAKS: readonly [string, string][] = [
   ['a line feed', '\n'],
   ['a carriage return', '\r'],
@@ -283,6 +297,202 @@ const LINE_BREAKS: readonly [string, string][] = [
   ['a form feed', '\f'],
   ['a line separator', '\u2028'],
   ['a paragraph separator', '\u2029'],
+];
+
+const GONE = '[secret removed]';
+
+/** What may stand before a text on its line, and stays. */
+const MARKS = [
+  ...['- ', '* ', '+ ', '• ', '– ', '> ', '>> ', '# ', '1. ', '12) '],
+  ...['- [ ] ', '- [x] ', '```\n', '```text\n', '---\n', '-\n', '\t', '\n\n  '],
+  ...[
+    '→ ',
+    '-> ',
+    '=> ',
+    '$ ',
+    '» ',
+    '🔑 ',
+    '⚠️ ',
+    '… ',
+    '◦ ',
+    '▪ ',
+    '· ',
+    '— ',
+    '| ',
+    '~ ',
+  ],
+];
+
+/** What may end a label's line after its `:`, and stays. */
+const LINE_ENDS = [
+  ...[
+    ' ',
+    '\t ',
+    '**',
+    '** ',
+    '__',
+    '*',
+    '_',
+    ' |',
+    ' >-',
+    ' |+',
+    ' |2-',
+    '`',
+    ' <br>',
+    '<br />',
+    ' ```',
+    ' ```text',
+  ],
+];
+
+/** Words that are no plain speech, below any label. */
+const SECRETS = [
+  ...['hunter2', 'Xy7-abc', 'swordFish', 'correct-horse-battery', '12345'],
+  ...[
+    '#hunter2!',
+    '$ecret',
+    'p@ss',
+    'dGVzdA==',
+    'dGVzdGU=',
+    'MFRGG===',
+    'Xy7=abc',
+  ],
+  ...['pa:ss9X', 'hunter2:', 'hunter2.', '`hunter2`', '**hunter2**', 'häs1'],
+];
+
+/** Labels that end a line, with the value below them. */
+const LABELS = [
+  ...['Password:', 'pwd =', 'Secrets:', 'token=', 'API keys:', 'credentials:'],
+  ...['X-Amz-Signature:', 'sig:', 'private\u00a0key :', 'Authorization:'],
+];
+
+/** Other texts with a secret below its label, and what they are cleaned to. */
+const BELOW: readonly [string, string, string][] = [
+  ['between quotes', 'Password:\n"hunter2"', `Password:\n"${GONE}"`],
+  ['with a quoted label', '"token":\n  "k-1"', `"token":\n  "${GONE}"`],
+  ['before a comma', 'Password:\nk-1, please', `Password:\n${GONE}, please`],
+  ['before other lines', 'Token:\n\nk-1\n\nBye', `Token:\n\n${GONE}\n\nBye`],
+  ['in a list', 'Tokens:\n- k-1\n- k-2', `Tokens:\n- ${GONE}\n- k-2`],
+  ['of digits', 'Passcode:\n123456 is it', `Passcode:\n${GONE} is it`],
+  ['with a name', 'Secrets:\nDB_PASS=k-1', `Secrets:\n${GONE}`],
+  [
+    'in a setting of its own',
+    'Secrets:\nAPI_KEY=k-1',
+    `Secrets:\nAPI_KEY=${GONE}`,
+  ],
+  [
+    'after a label of its own',
+    'secrets:\ntoken: abc123DEF',
+    `secrets:\ntoken: ${GONE}`,
+  ],
+  [
+    'after an empty setting',
+    'PASSWORD=\nTOKEN=\nhunter2',
+    `PASSWORD=\nTOKEN=\n${GONE}`,
+  ],
+  [
+    'after Bearer at the end of a header',
+    'Authorization: Bearer\nabc123DEF',
+    `Authorization: Bearer\n${GONE}`,
+  ],
+  [
+    'after Token at the end of a header',
+    'Authorization: Token\nabc123DEF',
+    `Authorization: Token\n${GONE}`,
+  ],
+  [
+    'after Basic at the end of a header',
+    'Authorization: Basic \n  dXNlcg==',
+    `Authorization: Basic \n  ${GONE}`,
+  ],
+  [
+    'with a scheme',
+    'Authorization:\nToken abc123DEF',
+    `Authorization:\n${GONE}`,
+  ],
+  [
+    'with a scheme that has a rule of its own',
+    'Authorization:\nBearer abc123DEF',
+    `Authorization:\nBearer ${GONE}`,
+  ],
+  [
+    'before an ordinary word',
+    'Authorization:\n- s3cr3t and',
+    `Authorization:\n- ${GONE}`,
+  ],
+  ['as cookies', 'Cookie:\n  sid=abc; a=1', `Cookie:\n  ${GONE}`],
+  // Three stars stand for a secret that somebody hid, not for formatting.
+  [
+    'which is hidden',
+    'Password: ***\ndb-1 is back',
+    `Password: ${GONE}\ndb-1 is back`,
+  ],
+];
+
+/** Lines that begin with plain speech, a label or nothing to take out. */
+const SPEECH = [
+  ...['Please reset it today.', 'reset', '(see below)', '**Note** that', '...'],
+  ...["It's been reset.", 'We’ve reset it', 'SSO is down', 'APIs are back'],
+  ...['UPDATE at 14:05', 'Re-sent to all', 'on-call resets it', '5% of them'],
+  ...['1234 users', '- Please', '1. Click here', '“Please” wait', 'expired…'],
+  ...[
+    'Änderung nötig',
+    '昨日、更新しました。',
+    '昨日10時にAPIキーを更新しました。',
+    'รีเซ็ตเมื่อ10.00',
+    '$ [link]',
+    '14:05 rotated',
+    'Why?',
+    '__Note__ this',
+    'Änderung: nötig',
+    '"db_user": "bob7"',
+    'x-request-id: ab12',
+    '(9:05am) rotated',
+    '2026-12-31: reset',
+    '2026-12-31T10:42:00.5Z INFO',
+    '31.12.2026',
+    '2026/12/31 reset',
+    '**14:05** rotated',
+    '10:42–11:00 outage',
+    '10じに',
+    'サーバー2',
+    '密码已更新9',
+    'ລະຫັດ9',
+    'ពាក្យ9',
+    'စကား9',
+    'توکن منقضی شده است',
+    'می\u200cخواهم',
+  ],
+  ...[
+    'कृपया प्रतीक्षा करें',
+    '✅ rotated',
+    '⚠️ Rotated',
+    '👩\u200d👧 wait',
+    '[link]',
+  ],
+  ...[
+    GONE,
+    '-',
+    '- ',
+    '',
+    '\n',
+    'user: bob7',
+    'user_name = bob7',
+    '"user": "b7"',
+  ],
+  ...['USER="bob7"', 'api.user :bob7', '- user: bob7', 'user:\n- bob7'],
+];
+
+/** Texts in which a line below a label is not the label's. */
+const NOT_BELOW: readonly [string, string][] = [
+  ['the setting after an empty one', 'DB_PASSWORD=\nDB_HOST=db1.example.com'],
+  ['the settings after empty ones', 'PASSWORD=\nTOKEN=\nS3_BUCKET=x9'],
+  ['the line below a label with no separator', 'The password\nhunter2'],
+  ['the setting after an empty header', 'AUTHORIZATION=\nDB_HOST=db1'],
+  ['a setting with a dotted name', 'db.password=\ndb.pool-size=9x'],
+  ['words below Cookie', 'cookie:\nsettings are lost'],
+  ['words below a header with Bearer', 'Authorization: Bearer\ntokens fail'],
+  ['the line below other formatting', 'Password (**)\nhunter2'],
 ];
 
 describe('cleanPromptText', () => {
@@ -334,29 +544,85 @@ describe('cleanPromptText', () => {
   for (const [kind, end] of LINE_BREAKS) {
     it(`does not read ${kind} as a blank`, () => {
       for (const text of [
-        `Password:${end}The reset emails were late.`,
         `password${end}: hunter2`,
-        `secrets:${end}abc123DEF`,
         `api${end}key: abc123DEF`,
-        `authorization:${end}abc123DEF`,
-        `cookie:${end}sid=abc123`,
         `Bearer${end}abc123DEF`,
       ]) {
-        assert.equal(cleanPromptText(text), text);
-        assert.equal(cleanPromptText(inJson(text)), inJson(text));
+        assertCleaned(text, text);
+      }
+    });
+
+    it(`takes a secret out below its label after ${kind}`, () => {
+      const lines = (text: string) => text.replaceAll('\n', end);
+      for (const label of LABELS)
+        assertCleaned(`${label}${end}k-1`, `${label}${end}${GONE}`);
+      for (const secret of SECRETS)
+        for (const label of ['Token:', 'SECRET='])
+          assertCleaned(`${label}${end}${secret}`, `${label}${end}${GONE}`);
+      for (const mark of MARKS.map(lines))
+        assertCleaned(
+          `Password:${end}${mark}hunter2`,
+          `Password:${end}${mark}${GONE}`,
+        );
+      for (const close of LINE_ENDS)
+        assertCleaned(
+          `Password:${close}${end}hunter2`,
+          `Password:${close}${end}${GONE}`,
+        );
+      for (const [, text, cleaned] of BELOW)
+        assertCleaned(lines(text), lines(cleaned));
+    });
+
+    it(`keeps plain speech below a label after ${kind}`, () => {
+      const lines = (text: string) => text.replaceAll('\n', end);
+      for (const label of [
+        'Password:',
+        'API key=',
+        'Authorization:',
+        'Cookie:',
+      ])
+        for (const line of SPEECH.map(lines))
+          assertCleaned(`${label}${end}${line}`, `${label}${end}${line}`);
+      for (const [, text] of NOT_BELOW) assertCleaned(lines(text), lines(text));
+    });
+  }
+
+  for (const [kind, text, cleaned] of BELOW) {
+    it(`takes out a secret below its label ${kind}`, () => {
+      assertCleaned(text, cleaned);
+    });
+  }
+
+  for (const [kind, text] of NOT_BELOW) {
+    it(`keeps ${kind}`, () => {
+      assertCleaned(text, text);
+    });
+  }
+
+  for (const [kind, c] of NO_WIDTH) {
+    it(`reads ${kind} as a blank beside a label, not inside a value`, () => {
+      for (const [text, cleaned] of [
+        [`password: hun${c}ter2`, 'password: [secret removed]'],
+        [`password: "${c}hunter2"`, 'password: "[secret removed]"'],
+        [`password:${c} hunter2`, `password:${c} [secret removed]`],
+        [`password: hunter2${c}`, `password: [secret removed]${c}`],
+        [`secrets:${c}{token: k-1}`, `secrets:${c}{token: [secret removed]}`],
+        [`password${c}:${c}\n${c}hunter2`, `password${c}:${c}\n${c}${GONE}`],
+        [`cookie: "${c}sid=abc"`, 'cookie: "[secret removed]"'],
+        [`cookie:${c}=abc`, 'cookie:[secret removed]'],
+      ] as const) {
+        assertCleaned(text, cleaned);
       }
     });
   }
 
-  it('takes a value whole that holds a zero-width space, as before', () => {
-    for (const [text, cleaned] of [
-      ['password: hun\u200bter2', 'password: [secret removed]'],
-      ['password: "\u200bhunter2"', 'password: "[secret removed]"'],
-      ['cookie: "\u200bsid=abc"', 'cookie: "[secret removed]"'],
-      ['cookie:\u200b=abc', 'cookie:[secret removed]'],
-    ] as const) {
-      assert.equal(cleanPromptText(text), cleaned);
-      assert.equal(cleanPromptText(inJson(text)), inJson(cleaned));
+  it('keeps a joiner and a non-joiner in words and emoji', () => {
+    for (const text of [
+      'نمی\u200cتوان وارد شد. رمز را عوض می\u200cکنیم.',
+      'क्\u200dष and 👩\u200d👩\u200d👧 are fine',
+      'The token می\u200cشود since 10:00',
+    ]) {
+      assertCleaned(text, text);
     }
   });
 
@@ -393,6 +659,11 @@ describe('cleanPromptText', () => {
     for (const key of ['password', 'token', 'authorization']) {
       const cleaned = cleanPromptText(JSON.stringify({ [key]: 1234567 }));
       assert.ok(!cleaned.includes('1234567'), cleaned);
+      JSON.parse(cleaned);
+    }
+    for (const key of ['password', 'token', 'authorization']) {
+      const cleaned = cleanPromptText(`{"${key}":\n  1234567}`);
+      assert.equal(cleaned, `{"${key}":\n  "${GONE}"}`);
       JSON.parse(cleaned);
     }
     JSON.parse(cleanPromptText('{"password":null,"token":true}'));
@@ -496,6 +767,23 @@ describe('cleanPromptText on random texts', () => {
     'key',
     '\u00a0',
     '\u200b',
+    '\u200c',
+    '\u200d',
+    '\u2060',
+    '\u2028',
+    '\r\n',
+    'Password:\n',
+    'secrets: **\n- ',
+    'TOKEN=\n',
+    'Authorization: Bearer\n',
+    'Cookie:\n',
+    '- ',
+    '1. ',
+    '```',
+    '|',
+    "'",
+    'Please ',
+    'k-1234',
     'é',
     'Ü',
     '5',
@@ -583,6 +871,22 @@ describe('cleanPromptText on hostile texts', () => {
       'blanks in a private key that was cut off',
       `-----BEGIN PRIVATE KEY-----${'\u200b'.repeat(SIZE)}`,
     ],
+    ['line breaks below a label', `password:${'\n'.repeat(SIZE)}`],
+    ['escaped line breaks below a label', `password:${'\\n'.repeat(SIZE / 2)}`],
+    ['blanks below a label', `password:\n${'\u2060'.repeat(SIZE)}`],
+    ['blanks before a line break', `password:${'\u200c'.repeat(SIZE)}\n`],
+    ['blanks after formatting', `password:**${' '.repeat(SIZE)}`],
+    ['list marks below a label', `password:\n${'- '.repeat(SIZE / 2)}`],
+    ['dashes below a label', `password:\n${'-'.repeat(SIZE)}`],
+    ['one word below a label', `password:\n${'a'.repeat(SIZE)}`],
+    ['blanks after a name below a label', `token:\na${' '.repeat(SIZE)}`],
+    ['letters outside ASCII below a label', `token:\n${'é'.repeat(SIZE)}1`],
+    ['blanks after Bearer', `authorization: bearer${' '.repeat(SIZE)}`],
+    ['blanks below Authorization', `authorization:\n${'\u200d'.repeat(SIZE)}`],
+    ['blanks after a scheme', `authorization:\na${' '.repeat(SIZE)}`],
+    ['blanks below Cookie', `cookie:\n${'\u200b'.repeat(SIZE)}`],
+    ['labels with nothing below them', 'password:\n'.repeat(SIZE / 10)],
+    ['empty settings', 'TOKEN=\n'.repeat(SIZE / 7)],
   ];
 
   for (const [kind, text] of texts) {
