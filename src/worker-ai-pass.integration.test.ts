@@ -52,7 +52,7 @@ import { runAiPass } from './worker';
  * test's own organizations. Each test has a Monday of its own, four weeks
  * before the one of the test before it, from a random far day. The week that
  * ended there runs from `day(0)` to `day(6)`. A process that is killed or told
- * to stop is in `worker-lifecycle.integration.test.ts`.
+ * to stop is in `worker-lifecycle-ai.integration.test.ts`.
  */
 
 const tag = `aipass-${randomBytes(4).toString('hex')}`;

@@ -6,7 +6,8 @@ import ts from 'typescript';
 
 /**
  * Every REST route and GraphQL field resolves an authenticated organization
- * context, unless it is listed below as deliberately public.
+ * context, unless it is listed below as deliberately public, and lets no caller
+ * replace what that context says.
  *
  * Epic 2's retrospective (R-1) found the boilerplate's `delete-user` exposed on
  * both surfaces with no authentication. Its GraphQL resolver had been added to
@@ -138,6 +139,12 @@ const PUBLIC_BY_DESIGN: ReadonlyMap<string, string> = new Map([
 
 const AUTH_CALL = 'resolveOrganizationContext';
 
+/** How an operation hands its work to the command or query bus. */
+const BUS_CALL = 'execute';
+
+/** The operation that does not. It takes no argument, so a caller sends none. */
+const WITHOUT_BUS = ['Subscription.organizationEvents'];
+
 /** The prefix `@fastify/autoload` gives a file's routes. */
 const API_PREFIX = '/api';
 
@@ -146,6 +153,7 @@ type Operation = {
   key: string;
   file: string;
   authenticated: boolean;
+  usesBus: boolean;
 };
 
 function surfaceFiles(dir: string): string[] {
@@ -222,10 +230,12 @@ function routeOperations(source: ts.SourceFile, label: string): Operation[] {
     if (methods.length === 0 || url === undefined) return [];
 
     const authenticated = callsTo(argument, AUTH_CALL).length > 0;
+    const usesBus = callsTo(argument, BUS_CALL).length > 0;
     return methods.map((method) => ({
       key: `${method.toUpperCase()} ${prefix}${url}`,
       file: label,
       authenticated,
+      usesBus,
     }));
   });
 }
@@ -261,10 +271,52 @@ function resolverOperations(source: ts.SourceFile, label: string): Operation[] {
             // The field's own body, not the file's: a sibling field's check
             // says nothing about this one.
             authenticated: callsTo(field, AUTH_CALL).length > 0,
+            usesBus: callsTo(field, BUS_CALL).length > 0,
           },
         ];
       });
     });
+  });
+}
+
+/**
+ * How a file's objects for the command and query bus let a caller replace what
+ * the session says.
+ *
+ * Of two properties with one name the later wins, and REST keeps a field that
+ * no schema names. With `{ orgId: context.orgId, ...req.query }` a caller
+ * would choose the organization with `?orgId=`, and nothing else would fail.
+ * So whatever is spread stands before every property that is named.
+ */
+function replaceable(source: ts.SourceFile): string[] {
+  return callsTo(source, BUS_CALL).flatMap((call) => {
+    const [action] = call.arguments;
+    const [handed] =
+      action && ts.isCallExpression(action) ? action.arguments : [];
+    if (
+      !handed ||
+      !ts.isObjectLiteralExpression(handed) ||
+      handed.properties.some(({ name }) => name && !ts.isIdentifier(name))
+    ) {
+      return ['hands over an object that this spec cannot read'];
+    }
+
+    const spreads = handed.properties.filter(ts.isSpreadAssignment);
+    const named = handed.properties.slice(spreads.length);
+    if (named.some(ts.isSpreadAssignment)) {
+      return ['spreads something after a named property'];
+    }
+
+    const texts = new Map(
+      named.map((one) => [one.name?.getText(), one.getText()]),
+    );
+    return [
+      ...(texts.has('orgId') ? [] : ['names no organization']),
+      ...['orgId', 'userId']
+        .filter((name) => texts.has(name))
+        .filter((name) => texts.get(name) !== `${name}: context.${name}`)
+        .map((name) => `takes ${name} from somewhere else than the session`),
+    ];
   });
 }
 
@@ -326,6 +378,68 @@ describe('Authenticated API surface', () => {
         'Call resolveOrganizationContext in the operation itself and refuse when it ' +
         'returns null, or add the operation to PUBLIC_BY_DESIGN with the reason it is public.',
     );
+  });
+
+  it('lets no caller replace what the session says', () => {
+    const members = operations.filter(({ key }) => !PUBLIC_BY_DESIGN.has(key));
+
+    assert.deepEqual(
+      members.filter(({ usesBus }) => !usesBus).map(({ key }) => key),
+      WITHOUT_BUS,
+      'these hand nothing to a bus, so nothing about them was checked',
+    );
+    assert.deepEqual(
+      // The whole file, so that a helper beside the operation counts too.
+      files
+        .filter(({ label }) => members.some(({ file }) => file === label))
+        .flatMap(({ path, label }) =>
+          replaceable(parse(path)).map((how) => `${label} ${how}`),
+        ),
+      [],
+      'write `execute(creator({ ...whatTheCallerSent, orgId: context.orgId }))`, ' +
+        'with everything that is spread before everything that is named.',
+    );
+  });
+
+  it('notices each way to replace it', () => {
+    const ways = (handed: string) =>
+      replaceable(
+        ts.createSourceFile(
+          'made-up.ts',
+          `bus.execute(read(${handed}))`,
+          ts.ScriptTarget.Latest,
+          true,
+        ),
+      );
+    assert.deepEqual(ways('{ orgId: context.orgId }'), []);
+    assert.deepEqual(
+      ways('{ ...a, b: 1, userId: context.userId, orgId: context.orgId }'),
+      [],
+    );
+    const order = 'spreads something after a named property';
+    const unreadable = 'hands over an object that this spec cannot read';
+    for (const [handed, how] of [
+      ['{ orgId: context.orgId, ...a }', order],
+      ['{ userId: context.userId, ...a, orgId: context.orgId }', order],
+      ['{ role, ...a, orgId: context.orgId }', order],
+      ['{ ...a, orgId: context.orgId, ...b }', order],
+      [
+        '{ ...a, orgId: a.orgId }',
+        'takes orgId from somewhere else than the session',
+      ],
+      ['{ ...a, orgId }', 'takes orgId from somewhere else than the session'],
+      [
+        '{ userId: a.userId, orgId: context.orgId }',
+        'takes userId from somewhere else than the session',
+      ],
+      ['{ ...a }', 'names no organization'],
+      ["{ orgId: context.orgId, 'orgId': a.orgId }", unreadable],
+      ['{ orgId: context.orgId, [a.name]: a.value }', unreadable],
+      ['Object.assign({ orgId: context.orgId }, a)', unreadable],
+      ['input', unreadable],
+    ]) {
+      assert.deepEqual(ways(handed), [how], handed);
+    }
   });
 
   it('keeps the public allowlist honest', () => {

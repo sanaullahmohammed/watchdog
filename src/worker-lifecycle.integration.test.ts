@@ -1,52 +1,32 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { parseAllowedCidrs } from '@/config/allowed-cidrs';
 import config from '@/config/env';
 import { checkRegistry } from '@/modules/monitoring/checks/process-check-limiter';
-import { buildApp } from '@/server/build-app';
-import sql, { closeDbConnection } from '@/shared/db/postgres';
+import { closeDbConnection } from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
-import { addDays } from '@/shared/domain/utc-day';
-import {
-  aiCounts,
-  deleteAiCounts,
-  digestProgress,
-  setDigestProgress,
-  setWorkerCalls,
-  switchDigest,
-  workerCalls,
-} from '@/shared/testing/ai';
-import { testClock } from '@/shared/testing/clock';
 import {
   createCheckResultPartitions,
   createMonitor,
-  createService,
-  insertIncidents,
-  scheduleMaintenance,
-  setRollupProgress,
   updateMonitor,
 } from '@/shared/testing/fixtures';
-import { holdTransaction, waitUntilWaiting } from '@/shared/testing/locks';
-import { startSmtpStub } from '@/shared/testing/smtp-stub';
-import { signUpWithOrg } from '@/shared/testing/tenant';
 import {
   startTestEndpoints,
   type TestEndpoints,
 } from '@/shared/testing/test-endpoints';
 import {
-  FAKE_AI_CALL,
-  type FakeAi,
-  runHealthcheck,
-  type ScopedWorker,
-  spawnScopedWorker,
-} from '@/shared/testing/worker-process';
-import { dispatchBudgetMs } from '@/worker-dispatch-budget';
-import { createWorkerHealth, type WorkerHealthRecord } from '@/worker-health';
+  childEnv,
+  exitWithin,
+  INTERVAL_MS,
+  type LifecycleOrg,
+  lifecycleSuite,
+  readHeartbeat,
+  waitFor,
+} from '@/shared/testing/worker-lifecycle';
+import { runHealthcheck } from '@/shared/testing/worker-process';
+import { createWorkerHealth } from '@/worker-health';
 import {
   runAiPass,
   runMonitorPass,
@@ -58,53 +38,18 @@ import {
  * Story 5.9: the worker runs checks on its own loop. The real worker runs in a
  * child process scoped to this file's organizations, so its healthcheck and its
  * SIGTERM are driven for real. Waits poll the heartbeat file or an endpoint;
- * nothing sleeps for a fixed time or compares a timestamp with this clock.
+ * nothing sleeps for a fixed time or compares a timestamp with this clock. Its
+ * AI loop and its dispatch have files of their own beside this one.
  */
 
-const INTERVAL_MS = 1_000;
 const BAD_ORG_ID = 'not a valid id!';
-const tag = `life-${randomBytes(4).toString('hex')}`;
-const directory = mkdtempSync(join(tmpdir(), 'watchdog-lifecycle-'));
-
+const suite = lifecycleSuite();
+const { directory, newOrg, deleteOrgs, startChild } = suite;
 let app: FastifyInstance;
 let endpoints: TestEndpoints;
 const savedCidrs = config.monitor.allowedCidrs;
-const orgs: { orgId: string; userId: string }[] = [];
-const children: ScopedWorker[] = [];
-let counter = 0;
 
-type Org = {
-  cookie: string;
-  orgId: string;
-  userId: string;
-  serviceId: string;
-};
-
-async function newOrg(): Promise<Org> {
-  counter += 1;
-  const { cookie, orgId, userId } = await signUpWithOrg(
-    app,
-    `${tag}-${counter}`,
-  );
-  orgs.push({ orgId, userId });
-  return {
-    cookie,
-    orgId,
-    userId,
-    serviceId: await createService(app, cookie),
-  };
-}
-
-async function deleteOrgs() {
-  while (orgs.length > 0) {
-    const { orgId, userId } = orgs[0];
-    await sql`delete from "organization" where "id" = ${orgId}`;
-    await sql`delete from "user" where "id" = ${userId}`;
-    orgs.shift();
-  }
-}
-
-const make = (org: Org, path: string, overrides: object = {}) =>
+const make = (org: LifecycleOrg, path: string, overrides: object = {}) =>
   createMonitor(app, org.cookie, org.serviceId, {
     intervalSeconds: 60,
     target: endpoints.origin + path,
@@ -122,98 +67,6 @@ async function results(orgId: string, monitorId: string) {
   );
 }
 
-function childEnv(heartbeatPath: string, overdueMs: number) {
-  return {
-    ...process.env,
-    LOG_LEVEL: 'info',
-    MONITOR_ALLOWED_CIDRS: '127.0.0.0/8',
-    WORKER_HEARTBEAT_PATH: heartbeatPath,
-    WORKER_MAINTENANCE_INTERVAL_MS: String(INTERVAL_MS),
-    WORKER_MONITOR_INTERVAL_MS: String(INTERVAL_MS),
-    NOTIFICATION_PASS_INTERVAL_MS: String(INTERVAL_MS),
-    AI_PASS_INTERVAL_MS: String(INTERVAL_MS),
-    WORKER_PASS_OVERDUE_MS: String(overdueMs),
-  };
-}
-
-function readHeartbeat(path: string): WorkerHealthRecord | null {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as WorkerHealthRecord;
-  } catch {
-    return null;
-  }
-}
-
-async function waitFor<T>(
-  what: string,
-  probe: () => Promise<T | null | false> | T | null | false,
-  timeoutMs = 30_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await probe();
-    if (value !== null && value !== false) return value;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-}
-
-function startChild(orgIds: string[], env: NodeJS.ProcessEnv, ai?: FakeAi) {
-  const worker = spawnScopedWorker(orgIds, env, ai);
-  children.push(worker);
-  return worker;
-}
-
-async function exitWithin(worker: ScopedWorker, ms: number) {
-  const guard = setTimeout(() => worker.child.kill('SIGKILL'), ms);
-  try {
-    return await worker.exit;
-  } finally {
-    clearTimeout(guard);
-  }
-}
-
-/** A Monday far from every other suite's days, a week on at each call. */
-const aiClock = testClock();
-const aiMondays = new Set<string>();
-function aiMonday() {
-  const first = aiClock.day();
-  const weekday = new Date(`${first}T00:00:00Z`).getUTCDay();
-  const monday = addDays(
-    first,
-    -((weekday + 6) % 7) - 7 * (aiMondays.size + 1),
-  );
-  aiMondays.add(monday);
-  return monday;
-}
-
-/**
- * An organization whose digest of the week before `monday` is due then. Without
- * the incident nothing happened in that week.
- */
-async function newDigestOrg(monday: string, { incident = true } = {}) {
-  const org = await newOrg();
-  await switchDigest(org.orgId, `${addDays(monday, -37)}T12:00:00.000Z`);
-  await setRollupProgress(org.orgId, new Date(addDays(monday, -1)));
-  if (incident) {
-    await insertIncidents(org.orgId, [
-      { title: 'made up', startedAt: `${addDays(monday, -5)}T12:00:00.000Z` },
-    ]);
-  }
-  return org;
-}
-
-const draftsOf = (orgId: string) =>
-  withTenantTransaction(orgId, async ({ sql: tx }) => [
-    ...(await tx`
-      select week_start::text as week, content->>'summary' as summary
-      from ai_drafts
-    `),
-  ]);
-
-const callsIn = (worker: ScopedWorker) =>
-  worker.output().split(FAKE_AI_CALL).length - 1;
-
 const capturedLogs: Array<{ obj: unknown; msg?: string }> = [];
 const capturingLogger = {
   warn() {},
@@ -228,16 +81,11 @@ const quietLogger = {
   info() {},
 } as unknown as FastifyBaseLogger;
 
-/** `startWorker`'s start-up warn when the dispatch budget is 0 (story 6.7). */
-const BUDGET_ZERO_WARNING =
-  'WORKER_PASS_OVERDUE_MS leaves no time beside NOTIFICATION_PASS_INTERVAL_MS for a send: the notification pass will try one delivery per pass';
-
 describe('Story 5.9: checks run on the worker loop', () => {
   before(async () => {
     config.monitor.allowedCidrs = parseAllowedCidrs('127.0.0.0/8');
     endpoints = await startTestEndpoints();
-    app = await buildApp({ logger: false });
-    await app.ready();
+    app = await suite.start();
     // A scoped worker never maintains partitions.
     await createCheckResultPartitions();
   });
@@ -249,21 +97,12 @@ describe('Story 5.9: checks run on the worker loop', () => {
   });
 
   after(async () => {
-    for (const worker of children) {
-      if (worker.child.exitCode === null && worker.child.signalCode === null) {
-        worker.child.kill('SIGKILL');
-      }
-    }
     config.monitor.allowedCidrs = savedCidrs;
-    rmSync(directory, { recursive: true, force: true });
-    await deleteAiCounts(aiMondays).catch(() => undefined);
-    await app.eventBus.drain().catch(() => undefined);
-    // Normally a no-op: the discovery test, which runs last, cleans up before it
-    // closes the pool. This covers a run that stopped short of it.
-    await deleteOrgs().catch(() => undefined);
-    await app.close().catch(() => undefined);
-    await endpoints.close();
-    await closeDbConnection();
+    try {
+      await suite.stop();
+    } finally {
+      await endpoints.close();
+    }
   });
 
   it('is healthy while both loops complete, stays scoped, and exits by itself on SIGTERM', async () => {
@@ -610,293 +449,6 @@ describe('Story 5.9: checks run on the worker loop', () => {
     );
     worker.child.kill('SIGTERM');
     assert.equal(await exitWithin(worker, 20_000), 0, worker.output());
-  });
-
-  describe('Story 7.13: the AI loop of a spawned worker', () => {
-    const aiEnv = (name: string) => childEnv(join(directory, name), 20_000);
-
-    it('waits on SIGTERM for the call in flight, and begins no other', async () => {
-      const monday = aiMonday();
-      const first = await newDigestOrg(monday);
-      const second = await newDigestOrg(monday);
-      const worker = startChild([first.orgId, second.orgId], aiEnv('ai-stop'), {
-        now: `${monday}T01:00:00.000Z`,
-        answers: 'after-sigterm',
-      });
-      await waitFor('the call', () => callsIn(worker) === 1);
-
-      worker.child.kill('SIGTERM');
-
-      assert.equal(await exitWithin(worker, 20_000), 0, worker.output());
-      assert.match(worker.output(), /waiting for the ai pass in flight/);
-      assert.doesNotMatch(worker.output(), /"level":50/);
-      assert.equal(callsIn(worker), 1);
-      assert.deepEqual(await draftsOf(first.orgId), [
-        { week: addDays(monday, -7), summary: 'Written by the fake.' },
-      ]);
-      assert.equal((await digestProgress(first.orgId))?.next, null);
-      assert.equal(await digestProgress(second.orgId), undefined);
-    });
-
-    it('begins no other visit after SIGTERM, where the one begun sends no call', async () => {
-      const monday = aiMonday();
-      const quiet = await newDigestOrg(monday, { incident: false });
-      const due = await newDigestOrg(monday);
-      const now = `${monday}T01:00:00.000Z`;
-      await setDigestProgress(quiet.orgId, addDays(monday, -7), 0, now);
-      // The first visit cannot finish its week before this ends.
-      const held = await holdTransaction(
-        quiet.orgId,
-        (tx) => tx`select 1 from ai_digest_progress for update`,
-      );
-      const worker = startChild(
-        [quiet.orgId, due.orgId],
-        aiEnv('ai-stop-between'),
-        { now, answers: 'at-once' },
-      );
-      try {
-        await waitFor('the worker to be ready', () =>
-          worker.output().includes('"msg":"Worker is ready"'),
-        );
-        await waitUntilWaiting(held.pid, 1, 'the first visit');
-        worker.child.kill('SIGTERM');
-        await waitFor('the shutdown to begin', () =>
-          worker.output().includes('Worker is shutting down'),
-        );
-      } finally {
-        await held.commit();
-      }
-
-      assert.equal(await exitWithin(worker, 20_000), 0, worker.output());
-      assert.equal((await digestProgress(quiet.orgId))?.next, null);
-      assert.equal(callsIn(worker), 0);
-      assert.equal(await digestProgress(due.orgId), undefined);
-    });
-
-    it('goes round at its own interval', async () => {
-      const { orgId } = await newOrg();
-      const path = join(directory, 'ai-interval');
-      const worker = startChild([orgId], {
-        ...childEnv(path, 120_000),
-        WORKER_MAINTENANCE_INTERVAL_MS: '60000',
-        WORKER_MONITOR_INTERVAL_MS: '60000',
-        NOTIFICATION_PASS_INTERVAL_MS: '60000',
-      });
-      const first = await waitFor(
-        'the first pass',
-        () => readHeartbeat(path)?.loops.ai?.lastCompletedAt ?? null,
-      );
-      await waitFor('another pass', () => {
-        const last = readHeartbeat(path)?.loops.ai?.lastCompletedAt;
-        return last != null && last !== first;
-      });
-      worker.child.kill('SIGTERM');
-      assert.equal(await exitWithin(worker, 20_000), 0, worker.output());
-    });
-
-    for (const nth of [1, 3]) {
-      it(`has used try ${nth} when it is killed during the call`, async () => {
-        const monday = aiMonday();
-        const week = addDays(monday, -7);
-        const org = await newDigestOrg(monday);
-        if (nth > 1) {
-          await setDigestProgress(
-            org.orgId,
-            week,
-            nth - 1,
-            `${monday}T01:00:00.000Z`,
-          );
-        }
-        const worker = startChild([org.orgId], aiEnv(`ai-dies-${nth}`), {
-          now: `${monday}T01:00:00.000Z`,
-          answers: 'never',
-        });
-        await waitFor('the call', () => callsIn(worker) === 1);
-        worker.child.kill('SIGKILL');
-        await worker.exit;
-        assert.deepEqual(await digestProgress(org.orgId), {
-          week,
-          attempts: nth,
-          next: `${monday}T02:00:00.000Z`,
-        });
-        assert.equal(await workerCalls(monday), 1);
-
-        const later = startChild([org.orgId], aiEnv(`ai-after-${nth}`), {
-          now: `${monday}T02:00:00.000Z`,
-          answers: 'at-once',
-        });
-        await waitFor(
-          'the week to be finished',
-          async () => (await digestProgress(org.orgId))?.next === null,
-        );
-        later.child.kill('SIGTERM');
-        assert.equal(await exitWithin(later, 20_000), 0, later.output());
-
-        // After the third try there is none left, and the week is given up.
-        assert.equal(callsIn(later), nth === 3 ? 0 : 1);
-        assert.equal(
-          later.output().includes('weekly digest given up after its third try'),
-          nth === 3,
-        );
-        assert.equal((await draftsOf(org.orgId)).length, nth === 3 ? 0 : 1);
-      });
-    }
-
-    it('makes one call between two workers at the same moment', async () => {
-      const monday = aiMonday();
-      const week = addDays(monday, -7);
-      const org = await newDigestOrg(monday);
-      // Taken up already, so that both get as far as counting.
-      await setDigestProgress(org.orgId, week, 0, `${monday}T01:00:00.000Z`);
-      await setWorkerCalls(monday, 0);
-      const held = await holdTransaction(
-        org.orgId,
-        (tx) => tx`
-          select 1 from ai_usage
-          where scope = 'worker' and day = ${monday} for update
-        `,
-      );
-      const ai: FakeAi = {
-        now: `${monday}T01:00:00.000Z`,
-        answers: 'at-once',
-      };
-      const workers = ['ai-one', 'ai-two'].map((name) =>
-        startChild([org.orgId], aiEnv(name), ai),
-      );
-      try {
-        for (const worker of workers) {
-          await waitFor('a worker to be ready', () =>
-            worker.output().includes('"msg":"Worker is ready"'),
-          );
-        }
-        await waitUntilWaiting(held.pid, 2, 'the two workers');
-      } finally {
-        await held.commit();
-      }
-      await waitFor(
-        'the week to be finished',
-        async () => (await digestProgress(org.orgId))?.next === null,
-      );
-      for (const worker of workers) {
-        worker.child.kill('SIGTERM');
-        assert.equal(await exitWithin(worker, 20_000), 0, worker.output());
-        assert.doesNotMatch(worker.output(), /"level":50/);
-      }
-
-      assert.equal(
-        workers.reduce((sum, worker) => sum + callsIn(worker), 0),
-        1,
-      );
-      assert.equal((await digestProgress(org.orgId))?.attempts, 1);
-      assert.equal((await draftsOf(org.orgId)).length, 1);
-      assert.equal(await workerCalls(monday), 1);
-      assert.deepEqual(await aiCounts(monday, org), {
-        person: 0,
-        organization: 1,
-        server: 1,
-      });
-    });
-  });
-
-  describe('Story 6.7: shutdown and the dispatch budget in a spawned worker', () => {
-    it(
-      'stops claiming on SIGTERM and waits for the send in flight to be recorded',
-      { timeout: 120_000 },
-      async () => {
-        const org = await newOrg();
-        await withTenantTransaction(
-          org.orgId,
-          ({ sql: tx }) => tx`
-      insert into subscribers (org_id, email, status, confirmed_at)
-      values (${org.orgId}, ${`${tag}-shutdown@example.test`}, 'confirmed',
-              now() - interval '1 day')
-    `,
-        );
-        await scheduleMaintenance(app, org.cookie);
-        await scheduleMaintenance(app, org.cookie);
-        // Every reply waits 2 s, so a send takes about 14 s, and after the stub
-        // receives DATA the send still needs two replies (354, then 250): about
-        // 4 s for SIGTERM to land. Each reply stays well inside the 15 s socket
-        // limit and the whole send inside the 45 s overall limit.
-        const stub = await startSmtpStub({ replyDelayMs: 2_000 });
-        try {
-          const path = join(directory, 'shutdown-send');
-          // The budget must outlast one slow send, so only shutdown's abort can
-          // stop a second. With childEnv's 1 s interval it is 1 s, which would
-          // end the pass after one send anyway.
-          assert.ok(
-            dispatchBudgetMs(30_000, 120_000) >= 20_000,
-            'the dispatch budget leaves no room for a second send',
-          );
-          const worker = startChild([org.orgId], {
-            ...childEnv(path, 120_000),
-            NOTIFICATION_PASS_INTERVAL_MS: '30000',
-            SMTP_HOST: '127.0.0.1',
-            SMTP_PORT: String(stub.port),
-          });
-          // Long enough for the second pass, 30 s after the first: a clock that
-          // steps back between a pass's queueing and its claim leaves that pass
-          // with nothing due.
-          await waitFor(
-            'the stub to receive DATA',
-            () => (stub.commands.includes('DATA') ? true : null),
-            60_000,
-          );
-          worker.child.kill('SIGTERM');
-
-          assert.equal(await exitWithin(worker, 30_000), 0, worker.output());
-          const output = worker.output();
-          assert.match(output, /waiting for the notification pass in flight/);
-          assert.doesNotMatch(output, /leaves no time beside/);
-          assert.doesNotMatch(output, /"level":50/);
-          const rows = await withTenantTransaction(
-            org.orgId,
-            ({ sql: tx }) => tx<{ status: string; attempts: number }[]>`
-          select status, attempts from notification_deliveries
-        `,
-          );
-          assert.deepEqual(
-            rows.map((r) => `${r.status}:${r.attempts}`).sort(),
-            ['pending:0', 'sent:1'],
-          );
-          assert.equal(
-            stub.commands.filter((c) => c.startsWith('MAIL FROM')).length,
-            1,
-          );
-        } finally {
-          await stub.close();
-        }
-      },
-    );
-
-    it(
-      'warns at start-up when the dispatch budget is 0',
-      { timeout: 60_000 },
-      async () => {
-        const org = await newOrg();
-        const path = join(directory, 'budget-zero');
-        const worker = startChild([org.orgId], childEnv(path, 20_000));
-        // The warn is logged before "Worker is ready". Wait for that line, not
-        // the heartbeat file, which can land before the child's stdout does.
-        await waitFor('the worker to be ready', () =>
-          worker.output().includes('"msg":"Worker is ready"') ? true : null,
-        );
-        const warning = worker
-          .output()
-          .split('\n')
-          .map((line) => {
-            try {
-              return JSON.parse(line) as { level?: number; msg?: string };
-            } catch {
-              return null;
-            }
-          })
-          .find((entry) => entry?.msg === BUDGET_ZERO_WARNING);
-        assert.equal(warning?.level, 40, worker.output());
-        worker.child.kill('SIGTERM');
-        assert.equal(await exitWithin(worker, 20_000), 0, worker.output());
-      },
-    );
   });
 
   it('refuses to start a worker with no organizations', async () => {

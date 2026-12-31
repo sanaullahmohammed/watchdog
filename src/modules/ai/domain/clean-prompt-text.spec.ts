@@ -599,10 +599,12 @@ describe('cleanPromptText on hostile texts', () => {
     const text = 'password: abc123\\n"token": "def456" Bearer a1b2c3 '.repeat(
       1000,
     );
+    // The process's own time: by the clock, that of other programs counts too.
     const time = (of: string) => {
-      const started = performance.now();
+      const started = process.cpuUsage();
       cleanPromptText(of);
-      return performance.now() - started;
+      const { user, system } = process.cpuUsage(started);
+      return (user + system) / 1_000;
     };
     // The better of two runs, so that warming up is not measured.
     const short = Math.min(time(text), time(text));

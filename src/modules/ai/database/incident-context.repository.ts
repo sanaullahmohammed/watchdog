@@ -78,6 +78,11 @@ async function findIncident(
   );
 }
 
+/**
+ * What is public is the end of a timeline, so the rule is asked of the latest
+ * entries alone. Asked of all of them, it looks through the earlier ones for
+ * each, which took seconds for an incident with thousands.
+ */
 async function latestPublicEntries(
   tx: TenantTransaction,
   incidentId: string,
@@ -91,11 +96,14 @@ async function latestPublicEntries(
     }[]
   >`
     select u.id, u.status, u.message, u.created_at
-    from incident_updates u
-    where u.incident_id = ${incidentId}
-      and ${publicTimelineEntry(tx, 'u')}
+    from (
+      select * from incident_updates
+      where incident_id = ${incidentId} and status <> 'draft'
+      order by sequence desc
+      limit ${LATEST_ENTRIES}
+    ) u
+    where ${publicTimelineEntry(tx, 'u')}
     order by u.sequence desc
-    limit ${LATEST_ENTRIES}
   `;
   return rows.reverse().map((row) => ({
     id: row.id,
