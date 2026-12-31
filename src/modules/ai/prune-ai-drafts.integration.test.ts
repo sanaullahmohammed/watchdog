@@ -12,6 +12,8 @@ import {
 import { asValue } from 'awilix';
 import type { FastifyInstance } from 'fastify';
 import { env } from '@/config';
+import { pruneAiUsageCommand } from '@/modules/ai/commands/prune-ai-usage/prune-ai-usage.handler';
+import { writeDueWeeklyDigestCommand } from '@/modules/ai/commands/write-due-weekly-digest/write-due-weekly-digest.handler';
 import { buildApp } from '@/server/build-app';
 import sql from '@/shared/db/postgres';
 import { withTenantTransaction } from '@/shared/db/tenant-transaction';
@@ -30,8 +32,9 @@ import { runAiPass } from '@/worker';
 
 /**
  * Story 7.14: the worker's AI pass deletes old drafts and counts, here on a
- * server without AI. Every pass is for the test's own organizations. Ages are
- * written in SQL, from the database's `now()`.
+ * server without AI. Every pass that can delete a draft is for the test's own
+ * organizations; old counts go for everybody. Ages are written in SQL, from the
+ * database's `now()`.
  */
 
 // A zone whose date is not UTC's at this hour, for the process and for every
@@ -113,6 +116,26 @@ async function newOrg() {
   return { orgId, incidentId: incidentId as string };
 }
 type Org = Awaited<ReturnType<typeof newOrg>>;
+
+/**
+ * What the worker's own pass, for every organization there is, tells the command
+ * bus. This bus only notes it, so nobody's rows are touched.
+ */
+async function passForEverybody() {
+  const told: { type: string; payload: { orgId?: string } }[] = [];
+  const server = {
+    commandBus: {
+      async execute(command: (typeof told)[number]) {
+        told.push(command);
+        return command.type === writeDueWeeklyDigestCommand.type
+          ? { sent: false }
+          : 0;
+      },
+    },
+  } as unknown as FastifyInstance;
+  await runAiPass(server, app.log, { signal: new AbortController().signal });
+  return told;
+}
 type Kind = 'incident_update' | 'postmortem' | 'weekly_digest';
 
 /** The setting's days ago and `minutes` more; fewer where it is negative. */
@@ -399,6 +422,19 @@ describe('old counts of AI calls', () => {
     ]);
   });
 
+  it('go in a pass for everybody too, the one that the worker makes', async () => {
+    env.ai.draftRetentionDays = 30;
+
+    const told = await passForEverybody();
+
+    assert.deepEqual(
+      told
+        .filter(({ type }) => type === pruneAiUsageCommand.type)
+        .map(({ payload }) => payload),
+      [{ retentionDays: 30 }],
+    );
+  });
+
   it('stay for today and yesterday with the smallest setting', async () => {
     env.ai.draftRetentionDays = 1;
     const org = await newOrg();
@@ -438,6 +474,27 @@ describe('the pass', () => {
       await pass(orgs, { budgetMs: 0 });
       assert.deepEqual(await left(orgs), expected);
     }
+  });
+
+  it('for everybody visits the organization that has existed longer first', async () => {
+    const newer = await newOrg();
+    const older = await newOrg();
+    for (const [{ orgId }, day] of [
+      [newer, '2001-02-02'],
+      [older, '2001-02-01'],
+    ] as const) {
+      await sql`update "organization" set "createdAt" = ${day} where "id" = ${orgId}`;
+    }
+
+    const told = await passForEverybody();
+
+    assert.deepEqual(
+      told
+        .filter(({ type }) => type === writeDueWeeklyDigestCommand.type)
+        .map(({ payload }) => payload.orgId)
+        .filter((id) => id === newer.orgId || id === older.orgId),
+      [older.orgId, newer.orgId],
+    );
   });
 
   it('deletes each draft once beside another pass', async () => {

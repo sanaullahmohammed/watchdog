@@ -1357,6 +1357,69 @@ describe('the services of a question', () => {
   });
 });
 
+describe('a name in a search for incidents or maintenance', () => {
+  it('finds what holds it, as in a question about uptime', async () => {
+    const who = await newCaller();
+    const rows: { title: string; serviceIds: string[] }[] = [];
+    for (const name of [
+      'API',
+      'Payments API',
+      'Auth Service',
+      'Auth Gateway',
+      'Sale 50%',
+      'data_sync',
+      'C:\\Backup',
+    ]) {
+      rows.push({ title: name, serviceIds: [await service(who, name)] });
+    }
+    await insertIncidents(
+      who.orgId,
+      rows.map((row, n) => ({
+        ...row,
+        startedAt: `${Y}-12-${20 - n}T00:00:00Z`,
+      })),
+    );
+    await insertWindows(
+      who.orgId,
+      rows.map((row, n) => ({ ...row, ...hour(`${NEXT}-01-0${n + 1}`) })),
+    );
+
+    for (const [name, found] of [
+      ['pay', ['Payments API']],
+      // First as it is, then without a word before it, then also one behind it.
+      ['the API service', ['API', 'Payments API']],
+      ['the payments api', ['Payments API']],
+      ['the Auth Service', ['Auth Service']],
+      // Every character is taken as it is.
+      ['%', ['Sale 50%']],
+      ['_', ['data_sync']],
+      ['\\', ['C:\\Backup']],
+      ['A_I', []],
+      ['A%I', []],
+      ["'; drop table services; --", []],
+    ] as const) {
+      for (const [kind, nothing] of [
+        ['incidents', `WatchDog did not search for incidents ${USUAL}.`],
+        ['maintenance', `WatchDog did not search for maintenance ${AROUND}.`],
+      ] as const) {
+        const answer = await ask(who, `What about ${name}?`, {
+          kind,
+          services: [name],
+        });
+
+        assert.deepEqual(answer.intent.services, [name], kind);
+        assert.deepEqual(labels(answer), found, `${kind}: ${name}`);
+        if (found.length === 0) {
+          assert.equal(
+            answer.answer,
+            `No service matches "${name}". ${nothing}`,
+          );
+        }
+      }
+    }
+  });
+});
+
 describe('a name with other white space or a separate accent', () => {
   const DEFECTS = [
     ['two spaces', (name: string) => name.replace(' ', '  ')],
@@ -1381,8 +1444,11 @@ describe('a name with other white space or a separate accent', () => {
             serviceIds: [id],
           },
         ]);
+        await insertWindows(who.orgId, [
+          { title: clean, serviceIds: [id], ...hour(`${NEXT}-01-01`) },
+        ]);
 
-        for (const kind of ['uptime', 'incidents']) {
+        for (const kind of ['uptime', 'incidents', 'maintenance']) {
           const what = `${defect} in the ${place}, ${kind}`;
           const answer = await ask(who, `How was ${at('question')}?`, {
             kind,
